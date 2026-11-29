@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "MorphWeb",
+  "version": "0.1.0",
+  "action": { "default_title": "Analyze this page" },
+  "permissions": ["activeTab", "scripting"],
+  "background": { "service_worker": "src/background/index.ts", "type": "module" }
+}
