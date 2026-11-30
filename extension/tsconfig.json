@@ -6,6 +6,7 @@
     "lib": ["ES2022", "DOM"],
     "types": ["chrome", "vite/client", "@crxjs/vite-plugin/client"],
     "strict": true,
+    "jsx": "react-jsx",
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmit": true
