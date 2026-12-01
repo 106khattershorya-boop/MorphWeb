@@ -3,7 +3,7 @@ import { extractPage } from "./extract";
 
 // CRXJS calls this on every injection; top-level code would run only once per page.
 export function onExecute() {
-  const { snapshot } = extractPage(document);
+  const { snapshot, registry } = extractPage(document);
   console.log("[MorphWeb] snapshot", snapshot);
-  toggleOverlay(snapshot);
+  toggleOverlay(snapshot, registry);
 }

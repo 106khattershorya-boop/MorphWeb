@@ -14,7 +14,7 @@ function close() {
 }
 
 /** Opens the overlay, or closes it if it is already open. */
-export function toggleOverlay(snapshot: PageSnapshot) {
+export function toggleOverlay(snapshot: PageSnapshot, registry: Map<string, Element>) {
   if (host) return close();
 
   host = document.createElement("div");
@@ -27,5 +27,12 @@ export function toggleOverlay(snapshot: PageSnapshot) {
   document.documentElement.append(host);
 
   root = createRoot(container);
-  root.render(<Overlay title={snapshot.title} fields={pickForm(snapshot.elements)} onClose={close} />);
+  root.render(
+    <Overlay
+      title={snapshot.title}
+      fields={pickForm(snapshot.elements)}
+      registry={registry}
+      onClose={close}
+    />,
+  );
 }

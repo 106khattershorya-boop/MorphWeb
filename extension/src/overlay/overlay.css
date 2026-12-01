@@ -5,6 +5,7 @@ main { max-width: 480px; margin: 0 auto; background: #fff; border-radius: 12px; 
 header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 h1 { font-size: 20px; margin: 0; }
 .note { color: #666; font-size: 13px; }
+.status { color: #b42318; background: #fef3f2; border: 1px solid #fecdca; border-radius: 8px; padding: 8px 12px; font-size: 13px; margin: 0 0 12px; }
 form, label { display: flex; flex-direction: column; gap: 6px; }
 form { gap: 16px; }
 label { font-size: 14px; font-weight: 600; }
