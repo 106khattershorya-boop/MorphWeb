@@ -1,0 +1,29 @@
+<title>Old Student Portal</title>
+
+<body bgcolor="#c0c0c0">
+    <form onsubmit="event.preventDefault(); out.textContent = new URLSearchParams(new FormData(this))">
+        <table border="1">
+            <tr>
+                <td>Name</td>
+                <td><input name="n" value="Test Student"></td>
+            </tr>
+            <tr>
+                <td>Year 1</td>
+                <td><input type="radio" name="y" value="1" checked></td>
+            </tr>
+            <tr>
+                <td>Year 2</td>
+                <td><input type="radio" name="y" value="2"></td>
+            </tr>
+            <tr>
+                <td>Hostel needed</td>
+                <td><input type="checkbox" name="h"></td>
+            </tr>
+            <tr>
+                <td></td>
+                <td><input type="submit" value="Register"></td>
+            </tr>
+        </table>
+    </form>
+    <p id="out"></p>
+</body>

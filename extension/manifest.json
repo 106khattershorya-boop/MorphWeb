@@ -4,5 +4,6 @@
   "version": "0.1.0",
   "action": { "default_title": "Analyze this page" },
   "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://127.0.0.1:8001/*"],
   "background": { "service_worker": "src/background/index.ts", "type": "module" }
 }

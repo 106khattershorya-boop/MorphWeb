@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@crxjs/vite-plugin": "^3.0.0",
+    "@playwright/test": "^1.65.2",
     "@types/chrome": "^0.3.9",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

@@ -1,5 +1,23 @@
+# Dependencies and build output
 node_modules/
 dist/
+
+# Secrets
 .env
+.env.*
+!.env.example
+
+# Python
 __pycache__/
 .venv/
+.pytest_cache/
+
+# Test output
+test-results/
+playwright-report/
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

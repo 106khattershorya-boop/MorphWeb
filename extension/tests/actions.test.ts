@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { extractPage } from "../src/content/extract";
-import { clickControl, updateControlValue } from "../src/overlay/actions";
+import {
+  clickControl,
+  getInitialFieldState,
+  isControlChecked,
+  syncCheckable,
+  updateControlValue,
+} from "../src/overlay/actions";
 
 describe("updateControlValue", () => {
   it("updates input, textarea, and select via native setter and dispatches bubbling input and change events", () => {
@@ -122,5 +128,137 @@ describe("clickControl", () => {
     });
     expect(onLockedClick).not.toHaveBeenCalled();
     expect(onRemovedClick).not.toHaveBeenCalled();
+  });
+});
+
+describe("getInitialFieldState", () => {
+  it("reads initial values and checked state without prefilling password or file", () => {
+    document.body.innerHTML = `
+      <form>
+        <input name="n" value="Test Student">
+        <input type="password" name="p" value="secret">
+        <input type="file" name="f">
+        <textarea name="bio">Hello</textarea>
+        <select name="country">
+          <option value="in">India</option>
+          <option value="us" selected>United States</option>
+        </select>
+        <input type="radio" name="y" value="1" checked>
+        <input type="checkbox" name="h">
+      </form>`;
+    const { snapshot, registry } = extractPage(document);
+    const states = snapshot.elements.map((f) => getInitialFieldState(registry, f));
+
+    expect(states).toEqual([
+      { defaultValue: "Test Student" },
+      {},
+      { unsupported: true },
+      { defaultValue: "Hello" },
+      { defaultValue: "United States" },
+      { defaultChecked: true, radioName: "mw-radio-form-0-y" },
+      { defaultChecked: false, radioName: undefined },
+    ]);
+    expect(JSON.stringify(snapshot)).not.toMatch(/Test Student|secret|Hello/);
+  });
+
+  it("reflects current .value, .checked, and selected option after DOM mutations", () => {
+    document.body.innerHTML = `
+      <form>
+        <input name="n" value="Initial">
+        <input type="password" name="pw" value="initial-secret">
+        <textarea name="bio">Old bio</textarea>
+        <select name="country">
+          <option value="in" selected>India</option>
+          <option value="us">United States</option>
+        </select>
+        <input type="radio" name="y" value="1" checked>
+        <input type="radio" name="y" value="2">
+        <input type="checkbox" name="h">
+      </form>`;
+
+    (document.querySelector('input[name="n"]') as HTMLInputElement).value = "Edited";
+    (document.querySelector('input[name="pw"]') as HTMLInputElement).value = "new-secret";
+    (document.querySelector('textarea[name="bio"]') as HTMLTextAreaElement).value = "New bio";
+    (document.querySelector('select[name="country"]') as HTMLSelectElement).value = "us";
+    (document.querySelector('input[value="2"]') as HTMLInputElement).checked = true;
+    (document.querySelector('input[name="h"]') as HTMLInputElement).checked = true;
+
+    const { snapshot, registry } = extractPage(document);
+    expect(snapshot.elements.map((f) => getInitialFieldState(registry, f))).toEqual([
+      { defaultValue: "Edited" },
+      {},
+      { defaultValue: "New bio" },
+      { defaultValue: "United States" },
+      { defaultChecked: false, radioName: "mw-radio-form-0-y" },
+      { defaultChecked: true, radioName: "mw-radio-form-0-y" },
+      { defaultChecked: true, radioName: undefined },
+    ]);
+  });
+});
+
+describe("syncCheckable", () => {
+  it("clicks the original checkbox or radio only when its checked state differs", () => {
+    document.body.innerHTML = `
+      <form>
+        <input type="checkbox" name="h">
+        <input type="radio" name="y" value="1" checked>
+        <input type="radio" name="y" value="2">
+      </form>`;
+    const { snapshot, registry } = extractPage(document);
+    const [cbInfo, r1Info, r2Info] = snapshot.elements;
+    const cb = document.querySelector('input[name="h"]') as HTMLInputElement;
+    const r1 = document.querySelector('input[value="1"]') as HTMLInputElement;
+    const r2 = document.querySelector('input[value="2"]') as HTMLInputElement;
+
+    const cbClicks = vi.fn();
+    const r1Clicks = vi.fn();
+    const r2Clicks = vi.fn();
+    cb.addEventListener("click", cbClicks);
+    r1.addEventListener("click", r1Clicks);
+    r2.addEventListener("click", r2Clicks);
+
+    // Same state -> no click
+    expect(syncCheckable(registry, cbInfo.id, false)).toEqual({ ok: true });
+    expect(cbClicks).not.toHaveBeenCalled();
+
+    // Different state -> clicks original
+    expect(syncCheckable(registry, cbInfo.id, true)).toEqual({ ok: true });
+    expect(cbClicks).toHaveBeenCalledTimes(1);
+    expect(cb.checked).toBe(true);
+
+    // Already checked radio -> no click
+    expect(syncCheckable(registry, r1Info.id, true)).toEqual({ ok: true });
+    expect(r1Clicks).not.toHaveBeenCalled();
+
+    // Unchecked radio -> clicks original and switches group
+    expect(syncCheckable(registry, r2Info.id, true)).toEqual({ ok: true });
+    expect(r2Clicks).toHaveBeenCalledTimes(1);
+    expect(r2.checked).toBe(true);
+    expect(r1.checked).toBe(false);
+    expect(isControlChecked(registry, r2Info.id)).toBe(true);
+    expect(isControlChecked(registry, r1Info.id)).toBe(false);
+  });
+
+  it("blocks disabled, removed, and file controls", () => {
+    document.body.innerHTML = `
+      <input type="checkbox" name="dis" disabled>
+      <input type="checkbox" name="gone">
+      <input type="file" name="f">`;
+    const { snapshot, registry } = extractPage(document);
+    const [disInfo, goneInfo, fileInfo] = snapshot.elements;
+    document.querySelector('input[name="gone"]')!.remove();
+
+    expect(syncCheckable(registry, disInfo.id, true)).toEqual({
+      ok: false,
+      message: "Control is disabled.",
+    });
+    expect(syncCheckable(registry, goneInfo.id, true)).toEqual({
+      ok: false,
+      message: "Control is no longer on the page.",
+    });
+    expect(updateControlValue(registry, fileInfo.id, "C:\\fake.txt")).toEqual({
+      ok: false,
+      message: "File inputs are not supported.",
+    });
   });
 });

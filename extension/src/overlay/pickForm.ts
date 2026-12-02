@@ -5,6 +5,10 @@ const BUTTON_TYPES = ["submit", "button", "reset", "image"];
 export const isButton = (f: FieldInfo) =>
   f.tag === "button" || (f.tag === "input" && BUTTON_TYPES.includes(f.type));
 
+export const isSubmitButton = (f: FieldInfo) =>
+  (f.tag === "button" && (f.type === "" || f.type === "submit")) ||
+  (f.tag === "input" && (f.type === "submit" || f.type === "image"));
+
 /** Controls of the form with the most fillable fields (links are ignored). */
 export function pickForm(elements: FieldInfo[]): FieldInfo[] {
   const groups = new Map<string, FieldInfo[]>();
