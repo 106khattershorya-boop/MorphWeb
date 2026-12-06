@@ -122,6 +122,10 @@ test("opens overlay on demo/portal.html without toolbar click, improves layout w
 
     await expect(page.locator("#out")).toHaveText("n=Ada+Lovelace&y=2&h=on");
 
+    const responseBox = overlay.getByRole("status", { name: "Response from the page" });
+    await expect(responseBox).toBeVisible();
+    await expect(responseBox).toContainText("n=Ada+Lovelace&y=2&h=on");
+
     await overlay.getByRole("button", { name: "Show original page" }).click();
     await expect(overlay).toHaveCount(0);
     await expect(page.locator('input[name="n"]')).toHaveValue("Ada Lovelace");

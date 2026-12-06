@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FieldInfo } from "../content/extract";
 import {
   clickControl,
@@ -14,6 +14,7 @@ import {
   type LayoutResponse,
   type LayoutResult,
 } from "./layout";
+import { observePageResponse } from "./observeResponse";
 import { isButton, isSubmitButton } from "./pickForm";
 
 type StatusBanner = { kind: "error" | "info"; message: string } | null;
@@ -117,8 +118,12 @@ export function Overlay({
   const [status, setStatus] = useState<StatusBanner>(null);
   const [layout, setLayout] = useState<LayoutResponse | null>(null);
   const [improving, setImproving] = useState(false);
+  const [pageResponse, setPageResponse] = useState<string[]>([]);
   const improvingRef = useRef(false);
+  const stopObserverRef = useRef<(() => void) | null>(null);
   const checkableRefs = useRef(new Map<string, HTMLInputElement>());
+
+  useEffect(() => () => stopObserverRef.current?.(), []);
 
   const registerCheckable = (id: string, node: HTMLInputElement | null) => {
     if (node) checkableRefs.current.set(id, node);
@@ -138,12 +143,32 @@ export function Overlay({
     setStatus(result.ok ? null : { kind: "error", message: result.message });
   };
 
+  const clickOriginalButton = (field: FieldInfo) => {
+    const submitting = isSubmitButton(field);
+    if (submitting) {
+      stopObserverRef.current?.();
+      stopObserverRef.current = null;
+      setPageResponse([]);
+      if (typeof document !== "undefined" && document.body) {
+        stopObserverRef.current = observePageResponse(document.body, (items) => {
+          setPageResponse(items);
+        });
+      }
+    }
+
+    const result = clickControl(registry, field.id);
+    if (submitting && !result.ok) {
+      stopObserverRef.current?.();
+      stopObserverRef.current = null;
+    }
+    resyncCheckables();
+    handleResult(result);
+  };
+
   const submitField = fields.find(isSubmitButton);
   const handleEnterSubmit = () => {
     if (!submitField) return;
-    const result = clickControl(registry, submitField.id);
-    resyncCheckables();
-    handleResult(result);
+    clickOriginalButton(submitField);
   };
 
   const handleImproveClick = async () => {
@@ -181,11 +206,7 @@ export function Overlay({
           type="button"
           className={isSubmitButton(field) ? "btn-primary" : "btn-secondary"}
           disabled={field.disabled}
-          onClick={() => {
-            const result = clickControl(registry, field.id);
-            resyncCheckables();
-            handleResult(result);
-          }}
+          onClick={() => clickOriginalButton(field)}
         >
           {displayLabel || "Button"}
         </button>
@@ -299,6 +320,16 @@ export function Overlay({
                 ])
               : fields.map((field) => renderItem(field, field.label))}
           </form>
+        )}
+        {pageResponse.length > 0 && (
+          <section className="response-box" role="status" aria-label="Response from the page">
+            <h2 className="response-title">Response from the page</h2>
+            <ul className="response-list">
+              {pageResponse.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          </section>
         )}
       </main>
     </div>

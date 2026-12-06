@@ -332,4 +332,37 @@ describe("Overlay", () => {
       Array.from(host.querySelectorAll("button")).some((b) => b.textContent === "Show original page"),
     ).toBe(true);
   });
+
+  it("collects changed page text after submit, ignores overlay changes, and shows nothing when page does not change", async () => {
+    const { page, host } = mountOverlay(`
+      <form onsubmit="event.preventDefault(); document.getElementById('out').textContent = 'Submitted: ' + document.querySelector('input[name=n]').value;">
+        <input name="n" value="Ada">
+        <button type="submit">Send</button>
+      </form>
+      <p id="out"></p>`);
+
+    host.id = "morphweb-root";
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Send")!;
+
+    await act(async () => {
+      sendBtn.click();
+      await Promise.resolve();
+    });
+
+    const box = host.querySelector('[role="status"][aria-label="Response from the page"]');
+    expect(box).not.toBeNull();
+    expect(box?.textContent).toContain("Submitted: Ada");
+    expect(box?.textContent).not.toContain("MorphWeb");
+
+    // If a subsequent submit makes no DOM changes, the box is cleared and stays hidden
+    const form = page.querySelector("form")!;
+    form.onsubmit = (e) => e.preventDefault();
+
+    await act(async () => {
+      sendBtn.click();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('[role="status"][aria-label="Response from the page"]')).toBeNull();
+  });
 });
