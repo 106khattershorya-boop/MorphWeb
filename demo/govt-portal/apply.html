@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Civic Services Portal - Apply Online</title>
+</head>
+<body bgcolor="#d4d0c8" style="font-family: 'Times New Roman', serif; margin: 0;">
+  <table width="100%" border="1" cellpadding="8" cellspacing="0" bgcolor="#003366">
+    <tr>
+      <td id="portal-header">
+        <center><font color="#ffffff" size="5"><b>ONLINE SERVICE APPLICATION</b></font></center>
+      </td>
+    </tr>
+  </table>
+
+  <table width="100%" border="1" cellpadding="6" cellspacing="0" bgcolor="#e6e6e6">
+    <tr>
+      <td align="center">
+        <a href="index.html">Home</a> |
+        <a href="services.html">Services</a> |
+        <a href="notices.html">Public Notices</a> |
+        <a href="apply.html">Apply Online</a>
+      </td>
+    </tr>
+  </table>
+
+  <table width="100%" border="0" cellpadding="12" cellspacing="0" bgcolor="#ffffff">
+    <tr>
+      <td>
+        <h2>Application Form</h2>
+        <form onsubmit="event.preventDefault(); document.getElementById('result').textContent = new URLSearchParams(new FormData(this)).toString();">
+          <table border="1" cellpadding="6" cellspacing="0">
+            <tr>
+              <td>Applicant Name</td>
+              <td><input name="applicant" value="Dummy Citizen" required></td>
+            </tr>
+            <tr>
+              <td>Contact Email</td>
+              <td><input type="email" name="email" value="citizen@demo-portal.example"></td>
+            </tr>
+            <tr>
+              <td>Service Type</td>
+              <td>
+                <select name="service">
+                  <option value="birth">Birth Certificate</option>
+                  <option value="water">Water Connection</option>
+                  <option value="trade">Trade License</option>
+                </select>
+              </td>
+            </tr>
+            <tr>
+              <td>Standard Processing</td>
+              <td><input type="radio" name="speed" value="standard" checked></td>
+            </tr>
+            <tr>
+              <td>Express Processing</td>
+              <td><input type="radio" name="speed" value="express"></td>
+            </tr>
+            <tr>
+              <td>I confirm details are accurate</td>
+              <td><input type="checkbox" name="agree" required></td>
+            </tr>
+            <tr>
+              <td></td>
+              <td><input type="submit" value="Submit Application"></td>
+            </tr>
+          </table>
+        </form>
+        <p id="result"></p>
+      </td>
+    </tr>
+  </table>
+
+  <table width="100%" border="1" cellpadding="6" cellspacing="0" bgcolor="#cccccc">
+    <tr>
+      <td id="portal-footer" align="center">
+        <font size="2">Copyright 2026 Fictional Municipal Office.</font>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
