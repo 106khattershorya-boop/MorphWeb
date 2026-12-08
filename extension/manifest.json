@@ -3,7 +3,8 @@
   "name": "MorphWeb",
   "version": "0.1.0",
   "action": { "default_title": "Analyze this page" },
-  "permissions": ["activeTab", "scripting"],
+  "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["http://127.0.0.1:8001/*"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": { "service_worker": "src/background/index.ts", "type": "module" }
 }
