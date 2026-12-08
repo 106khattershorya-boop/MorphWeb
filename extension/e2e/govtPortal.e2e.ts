@@ -81,6 +81,9 @@ test("redesigns every demo/govt-portal page, navigates via links, and submits th
     const root = page.locator("#morphweb-root");
     await expect(root.locator(".hero h1")).toHaveText("Welcome to the Citizen Portal");
     await expect(root.locator(".notice-strip")).toContainText("Water tax rebate window");
+    await expect(root.locator(".notice-label")).toHaveCount(0);
+    await expect(root.locator(".card-section .section-heading")).toHaveText("Quick Links");
+    await expect(root.locator(".card-avatar").first()).toHaveText("W");
 
     // Click Services nav link (acts on original <a>)
     await root.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Services" }).click();
@@ -108,6 +111,7 @@ test("redesigns every demo/govt-portal page, navigates via links, and submits th
     // 4. Application form page
     await applyRedesign();
     await expect(root.locator(".hero h1")).toHaveText("Application Form");
+    await expect(root.locator("fieldset.radio-group legend")).toHaveText("Choose one");
     await root.getByLabel(/Applicant Name/).fill("Meera Nair");
     await root.getByLabel(/Service Type/).selectOption("Water Connection");
     await root.getByLabel(/Express Processing/).check();

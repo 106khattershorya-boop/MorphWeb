@@ -120,7 +120,7 @@ describe("Redesign", () => {
     expect(host.querySelector("img")).toBeNull();
     expect(host.querySelector("script")).toBeNull();
     expect(host.querySelector("h1")?.textContent).toBe("<img src=x onerror=alert(1)>");
-    expect(host.querySelector(".content-card")?.textContent).toContain("<script>alert(2)</script>");
+    expect(host.querySelector(".hero-intro")?.textContent).toContain("<script>alert(2)</script>");
   });
 
   it("includes skip link and working font size / high contrast controls", () => {
@@ -141,5 +141,43 @@ describe("Redesign", () => {
     expect(shell.style.getPropertyValue("--font-scale")).toBe("1.1");
     expect(shell.getAttribute("data-contrast")).toBe("high");
     expect(hcBtn.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("caps nav at 8 items with More menu, splits header subtitle, groups radios in fieldset, and pairs hero intro", () => {
+    const navLinks = Array.from({ length: 10 }, (_, i) => `<a href="/p${i}">Link ${i}</a>`).join("");
+    const { host } = mountRedesign(`
+      <header>City Portal<br>Civic Services</header>
+      <nav>${navLinks}</nav>
+      <h1>Apply Now</h1>
+      <p>Fill out this short form to submit your request.</p>
+      <form>
+        <input type="radio" name="speed" value="std" checked>
+        <input type="radio" name="speed" value="exp">
+      </form>`);
+
+    expect(host.querySelector(".site-title")?.textContent).toBe("City Portal");
+    expect(host.querySelector(".site-subtitle")?.textContent).toBe("Civic Services");
+    expect(host.querySelectorAll(".nav-list .nav-link")).toHaveLength(8);
+    expect(host.querySelector(".nav-more summary")?.textContent).toBe("More (2)");
+    expect(host.querySelector(".hero-intro")?.textContent).toBe(
+      "Fill out this short form to submit your request.",
+    );
+    expect(host.querySelector("fieldset.radio-group legend")?.textContent).toBe("Choose one");
+  });
+
+  it("avoids repeating notice label when text already starts with it, and renders card-avatar + section heading", () => {
+    const { host } = mountRedesign(`
+      <h1>Portal</h1>
+      <marquee>URGENT NOTICE: Office closed tomorrow.</marquee>
+      <h2>Quick Links</h2>
+      <ul>
+        <li><a href="/water">Water Bill</a></li>
+        <li><a href="/tax">Property Tax</a></li>
+      </ul>`);
+
+    expect(host.querySelector(".notice-label")).toBeNull();
+    expect(host.querySelector(".notice-strip")?.textContent).toContain("URGENT NOTICE: Office closed tomorrow.");
+    expect(host.querySelector(".card-section .section-heading")?.textContent).toBe("Quick Links");
+    expect(Array.from(host.querySelectorAll(".card-avatar")).map((el) => el.textContent)).toEqual(["W", "P"]);
   });
 });

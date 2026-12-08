@@ -61,7 +61,17 @@ export function buildDefaultPlan(model: PageModel): LayoutPlan {
   const sections: LayoutSectionPlan[] = [];
   let seenHero = false;
 
-  for (const block of model.blocks) {
+  for (let i = 0; i < model.blocks.length; i++) {
+    const block = model.blocks[i];
+    const next = model.blocks[i + 1];
+
+    // Pair a non-hero heading directly before a link list into cardGrid
+    if (seenHero && block.type === "heading" && next?.type === "list" && next.links?.length) {
+      sections.push({ component: "cardGrid", blockIds: [block.id, next.id] });
+      i++;
+      continue;
+    }
+
     const component = mapBlockToComponent(block, seenHero);
     if (component === "hero") seenHero = true;
 
@@ -115,4 +125,93 @@ export function validatePlan(plan: unknown, model: PageModel): LayoutPlan | null
 /** Returns true when the page has non-form structural blocks worth a full-page redesign. */
 export function hasUsefulBlocks(model: PageModel): boolean {
   return model.blocks.some((b) => b.type !== "form");
+}
+
+export const QUALITY_THRESHOLD = 60;
+
+export interface QualityResult {
+  score: number;
+  ok: boolean;
+  reason?: string;
+  reasons: string[];
+  components: {
+    base: number;
+    rawLinksPenalty: number;
+    droppedSharePenalty: number;
+    linkDensityPenalty: number;
+    linkRunPenalty: number;
+    imagesPenalty: number;
+    buttonsPenalty: number;
+    noContentPenalty: number;
+  };
+}
+
+export function scorePageQuality(model: PageModel): QualityResult {
+  const m = model.rawMetrics;
+  const contentBlocks = model.blocks.filter((b) =>
+    ["heading", "text", "list", "table", "notice", "form"].includes(b.type),
+  ).length;
+
+  const reasons: string[] = [];
+  const components = {
+    base: 100,
+    rawLinksPenalty: 0,
+    droppedSharePenalty: 0,
+    linkDensityPenalty: 0,
+    linkRunPenalty: 0,
+    imagesPenalty: 0,
+    buttonsPenalty: 0,
+    noContentPenalty: 0,
+  };
+
+  if (m.rawLinks > 80) {
+    components.rawLinksPenalty = 35;
+    reasons.push(`rawLinks=${m.rawLinks}`);
+  }
+  if (m.droppedShare > 0.3) {
+    components.droppedSharePenalty = 30;
+    reasons.push(`droppedShare=${m.droppedShare}`);
+  }
+  if (m.linkDensity > 0.5) {
+    components.linkDensityPenalty = 25;
+    reasons.push(`linkDensity=${m.linkDensity}`);
+  }
+  if (m.longestLinkRunChars > 180) {
+    components.linkRunPenalty = 20;
+    reasons.push(`longestLinkRunChars=${m.longestLinkRunChars}`);
+  }
+  if (m.images > 30) {
+    components.imagesPenalty = 15;
+    reasons.push(`images=${m.images}`);
+  }
+  if (m.buttons > 40) {
+    components.buttonsPenalty = 10;
+    reasons.push(`buttons=${m.buttons}`);
+  }
+  if (contentBlocks < 1) {
+    components.noContentPenalty = 20;
+    reasons.push(`contentBlocks=${contentBlocks}`);
+  }
+
+  const totalPenalty =
+    components.rawLinksPenalty +
+    components.droppedSharePenalty +
+    components.linkDensityPenalty +
+    components.linkRunPenalty +
+    components.imagesPenalty +
+    components.buttonsPenalty +
+    components.noContentPenalty;
+
+  const score = Math.max(0, 100 - totalPenalty);
+  const ok = score >= QUALITY_THRESHOLD && hasUsefulBlocks(model);
+
+  return ok
+    ? { score, ok, reasons, components }
+    : {
+        score,
+        ok: false,
+        reason: "Simple form view: this page is too complex for the full redesign.",
+        reasons,
+        components,
+      };
 }

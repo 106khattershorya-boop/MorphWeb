@@ -154,4 +154,66 @@ describe("toSkeleton sanitization and filtering", () => {
     const { model } = buildPageModel(document);
     expect(model.blocks.length).toBeLessThanOrEqual(60);
   });
+
+  it("drops bad link labels, uses aria-label/title/img alt, and deduplicates links and repeated groups", () => {
+    document.body.innerHTML = `
+      <header>Portal Title<br>Subtitle Line</header>
+      <nav>
+        <a href="/a">Home</a>
+        <a href="/a">Home</a>
+        <a href="javascript:void(0)">javascript:void(0)</a>
+        <a href="https://example.com">https://example.com</a>
+        <a href="/x">/some/path</a>
+        <a href="/icon" aria-label="Settings"><img alt="Gear"></a>
+      </nav>
+      <ul>
+        <li><a href="?lang=en">English</a></li>
+        <li><a href="?lang=hi">Hindi</a></li>
+      </ul>
+      <ul>
+        <li><a href="?lang=en">English</a></li>
+        <li><a href="?lang=hi">Hindi</a></li>
+      </ul>`;
+
+    const { model } = buildPageModel(document);
+    const header = model.blocks.find((b) => b.type === "header")!;
+    expect(header.text).toBe("Portal Title");
+    expect(header.subtitle).toBe("Subtitle Line");
+
+    const nav = model.blocks.find((b) => b.type === "nav")!;
+    expect(nav.links?.map((l) => l.label)).toEqual(["Home", "Settings"]);
+
+    // Repeated language list appears only once
+    const lists = model.blocks.filter((b) => b.type === "list");
+    expect(lists).toHaveLength(1);
+    expect(model.rawMetrics).toMatchObject({ rawLinks: 10, droppedLinks: 3, droppedShare: 0.3 });
+  });
+
+  it("drops skip/shortcut links, turns link-heavy paragraphs into lists, and measures raw metrics", () => {
+    document.body.innerHTML = `
+      <nav>
+        <a href="#main-content">Skip to main content</a>
+        <a href="#search">Search, alt, forward slash</a>
+        <a href="/home">Home</a>
+      </nav>
+      <p><a href="/a">Alpha</a> | <a href="/b">Beta</a> | <a href="/c">Gamma</a></p>
+      <img src="a.png" alt="Logo"><img src="b.png" alt="Banner">
+      <form><button type="submit">Go</button></form>`;
+
+    const { model } = buildPageModel(document);
+    const nav = model.blocks.find((b) => b.type === "nav")!;
+    expect(nav.links?.map((l) => l.label)).toEqual(["Home"]);
+
+    const lists = model.blocks.filter((b) => b.type === "list");
+    expect(lists).toHaveLength(1);
+    expect(lists[0].links?.map((l) => l.label)).toEqual(["Alpha", "Beta", "Gamma"]);
+
+    expect(model.rawMetrics).toMatchObject({
+      rawLinks: 6,
+      droppedLinks: 2,
+      images: 2,
+      forms: 1,
+      buttons: 1,
+    });
+  });
 });

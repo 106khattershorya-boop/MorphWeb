@@ -23,6 +23,7 @@ export interface PageBlock {
   type: BlockType;
   level?: number;
   text?: string;
+  subtitle?: string;
   links?: LinkInfo[];
   items?: string[];
   headers?: string[];
@@ -31,9 +32,21 @@ export interface PageBlock {
   children?: PageBlock[];
 }
 
+export interface RawPageMetrics {
+  rawLinks: number;
+  droppedLinks: number;
+  droppedShare: number;
+  linkDensity: number;
+  longestLinkRunChars: number;
+  images: number;
+  forms: number;
+  buttons: number;
+}
+
 export interface PageModel {
   title: string;
   blocks: PageBlock[];
+  rawMetrics: RawPageMetrics;
 }
 
 export interface SkeletonLink {
@@ -87,6 +100,23 @@ function redact(raw: string): string {
     .replace(LONG_DIGITS_RE, "[number]");
 }
 
+function isBadLinkLabel(label: string): boolean {
+  if (!label) return true;
+  if (/^javascript:/i.test(label)) return true;
+  if (/^(https?:)?\/\/\S+$/i.test(label) || /^www\.\S+$/i.test(label)) return true;
+  if (/^\/[^\s]*$/.test(label) || /^[a-zA-Z0-9_-]+\/[^\s]*$/.test(label)) return true;
+  if (/^[a-zA-Z0-9_-]+\.(html?|php|aspx?|jsp)(\?.*)?$/i.test(label)) return true;
+  return false;
+}
+
+function isUtilityShortcutLink(label: string, href: string): boolean {
+  if (/^skip\s+(to\s+)?(main\s+)?(content|navigation|nav|footer|search)\b/i.test(label)) return true;
+  if (/^(main\s+content|jump\s+to\s+content|accessibility\s+shortcuts?)$/i.test(label)) return true;
+  if (/,?\s*\b(alt|ctrl|shift|cmd|forward\s+slash)\b/i.test(label)) return true;
+  if (/^#(main-?content|content|skip)$/i.test(href) && /^(main|skip)/i.test(label)) return true;
+  return false;
+}
+
 function isSkipped(el: Element): boolean {
   if (el.matches(IGNORED_SELECTOR) || el.closest(IGNORED_SELECTOR)) return true;
   if (el instanceof HTMLElement) {
@@ -102,9 +132,83 @@ function visibleTextOf(node: Node): string {
   if (node.nodeType === Node.ELEMENT_NODE) {
     const el = node as Element;
     if (isSkipped(el)) return "";
+    if (el.tagName === "BR") return "\n";
     return Array.from(el.childNodes, visibleTextOf).join(" ");
   }
   return "";
+}
+
+function rawLinkLabel(a: Element): string {
+  return cleanText(
+    a.getAttribute("aria-label") ||
+      a.getAttribute("title") ||
+      a.querySelector("img[alt]")?.getAttribute("alt") ||
+      visibleTextOf(a),
+  );
+}
+
+function measureRawPage(root: Element | null): RawPageMetrics {
+  if (!root) {
+    return {
+      rawLinks: 0,
+      droppedLinks: 0,
+      droppedShare: 0,
+      linkDensity: 0,
+      longestLinkRunChars: 0,
+      images: 0,
+      forms: 0,
+      buttons: 0,
+    };
+  }
+
+  let rawLinks = 0;
+  let droppedLinks = 0;
+  let linkTextLen = 0;
+
+  root.querySelectorAll("a[href]").forEach((a) => {
+    if (isSkipped(a)) return;
+    rawLinks++;
+    const href = (a.getAttribute("href") ?? "").trim();
+    const label = rawLinkLabel(a);
+    if (!href || isBadLinkLabel(label) || isUtilityShortcutLink(label, href)) {
+      droppedLinks++;
+    }
+    linkTextLen += cleanText(visibleTextOf(a)).length;
+  });
+
+  const totalTextLen = cleanText(visibleTextOf(root)).length;
+  const linkDensity = totalTextLen > 0 ? Number((linkTextLen / totalTextLen).toFixed(3)) : 0;
+
+  let longestLinkRunChars = 0;
+  root.querySelectorAll("p, div, nav, ul, td").forEach((el) => {
+    if (isSkipped(el)) return;
+    if (el.querySelector("p, div, table")) return;
+    const blockLen = cleanText(visibleTextOf(el)).length;
+    if (blockLen <= longestLinkRunChars) return;
+    const childLinkLen = Array.from(el.querySelectorAll("a[href]"))
+      .filter((a) => !isSkipped(a))
+      .reduce((sum, a) => sum + cleanText(visibleTextOf(a)).length, 0);
+    if (blockLen > 0 && childLinkLen / blockLen >= 0.5) {
+      longestLinkRunChars = blockLen;
+    }
+  });
+
+  const images = Array.from(root.querySelectorAll("img")).filter((el) => !isSkipped(el)).length;
+  const forms = Array.from(root.querySelectorAll("form")).filter((el) => !isSkipped(el)).length;
+  const buttons = Array.from(
+    root.querySelectorAll("button, input[type='submit'], input[type='button'], input[type='reset'], input[type='image']"),
+  ).filter((el) => !isSkipped(el)).length;
+
+  return {
+    rawLinks,
+    droppedLinks,
+    droppedShare: rawLinks > 0 ? Number((droppedLinks / rawLinks).toFixed(3)) : 0,
+    linkDensity,
+    longestLinkRunChars,
+    images,
+    forms,
+    buttons,
+  };
 }
 
 function isLayoutTable(table: Element): boolean {
@@ -121,13 +225,14 @@ function isLayoutTable(table: Element): boolean {
   return maxCols < 2;
 }
 
-function isNavLike(el: Element): boolean {
+function isNavLike(el: Element, hasMainNav: boolean): boolean {
   const tag = el.tagName.toLowerCase();
   const role = (el.getAttribute("role") ?? "").toLowerCase();
   if (tag === "nav" || role === "navigation") return true;
+  if (hasMainNav || tag === "ul" || tag === "ol") return false;
   const links = Array.from(el.querySelectorAll("a[href]")).filter((a) => !isSkipped(a));
   if (links.length < 2) return false;
-  if (el.querySelector("input, select, textarea, table, h1, h2, h3, h4, h5, h6")) return false;
+  if (el.querySelector("input, select, textarea, table, ul, ol, h1, h2, h3, h4, h5, h6")) return false;
   const clone = el.cloneNode(true) as Element;
   clone.querySelectorAll("a[href]").forEach((a) => a.remove());
   const nonLinkText = cleanText(clone.textContent).replace(/[|•·/\->]+/g, "").trim();
@@ -139,6 +244,7 @@ function isNoticeLike(el: Element): boolean {
   const role = (el.getAttribute("role") ?? "").toLowerCase();
   if (tag === "marquee" || tag === "mark" || tag === "blink") return true;
   if (role === "alert" || role === "status") return true;
+  if (el.querySelector("ul, ol") && el.querySelectorAll("a[href]").length >= 2) return false;
   const marker = `${el.id} ${el.className ?? ""}`;
   return /\b(notice|alert|marquee|ticker|breaking|announcement|highlight)\b/i.test(marker);
 }
@@ -172,10 +278,24 @@ function headingLevel(el: Element): number | null {
   return null;
 }
 
+function splitHeaderLines(el: Element): { title: string; subtitle?: string } {
+  const raw = visibleTextOf(el)
+    .split("\n")
+    .map((line) => cleanText(line))
+    .filter(Boolean);
+  if (raw.length >= 2) {
+    return { title: raw[0], subtitle: raw.slice(1).join(" ") };
+  }
+  return { title: raw[0] ?? "" };
+}
+
 export function buildPageModel(doc: Document): {
   model: PageModel;
   registry: Map<string, Element>;
 } {
+  const root = doc.body ?? doc.documentElement;
+  const rawMetrics = measureRawPage(root);
+
   const { snapshot, registry } = extractPage(doc);
   const elementToId = new Map<Element, string>();
   for (const [id, el] of registry) {
@@ -186,6 +306,8 @@ export function buildPageModel(doc: Document): {
   let extraControlSeq = snapshot.elements.length;
   let blockSeq = 0;
   let blockCount = 0;
+  let hasMainNav = false;
+  const seenLinkGroups = new Set<string>();
 
   const ensureId = (el: Element): string => {
     const existing = elementToId.get(el);
@@ -196,17 +318,32 @@ export function buildPageModel(doc: Document): {
     return id;
   };
 
-  const collectLinks = (root: Element): LinkInfo[] => {
+  const collectLinks = (container: Element): LinkInfo[] => {
     const links: LinkInfo[] = [];
-    root.querySelectorAll("a[href]").forEach((a) => {
+    const seenInGroup = new Set<string>();
+    container.querySelectorAll("a[href]").forEach((a) => {
       if (isSkipped(a)) return;
-      links.push({
-        id: ensureId(a),
-        label: cleanText(visibleTextOf(a) || a.getAttribute("aria-label") || a.getAttribute("title")),
-        href: a.getAttribute("href") ?? "",
-      });
+      const href = (a.getAttribute("href") ?? "").trim();
+      if (!href) return;
+
+      const label = rawLinkLabel(a);
+      if (isBadLinkLabel(label) || isUtilityShortcutLink(label, href)) return;
+
+      const dedupKey = `${label.toLowerCase()}|${href}`;
+      if (seenInGroup.has(dedupKey)) return;
+      seenInGroup.add(dedupKey);
+
+      links.push({ id: ensureId(a), label, href });
     });
     return links;
+  };
+
+  const isDuplicateGroup = (links: LinkInfo[]): boolean => {
+    if (links.length < 2) return false;
+    const sig = links.map((l) => `${l.label.toLowerCase()}|${l.href}`).join("||");
+    if (seenLinkGroups.has(sig)) return true;
+    seenLinkGroups.add(sig);
+    return false;
   };
 
   const collectFormFields = (formEl: Element): FieldInfo[] => {
@@ -220,7 +357,6 @@ export function buildPageModel(doc: Document): {
         fields.push(info);
       }
     });
-    // Also include controls linked externally via form="id"
     if (formEl.tagName === "FORM") {
       for (const [id, el] of registry) {
         if ((el as HTMLInputElement).form === formEl && !seenIds.has(id)) {
@@ -289,36 +425,28 @@ export function buildPageModel(doc: Document): {
     if (isHeaderLike(el)) {
       blockCount++;
       const block: PageBlock = { id: nextBlockId(), type: "header" };
-      const children = parseContainerChildren(el);
-      if (children.length) {
-        block.children = children;
-      } else {
-        const text = cleanText(visibleTextOf(el));
-        if (text) block.text = text;
-        const links = collectLinks(el);
-        if (links.length) block.links = links;
-      }
+      const { title, subtitle } = splitHeaderLines(el);
+      if (title) block.text = title;
+      if (subtitle) block.subtitle = subtitle;
+      const links = collectLinks(el);
+      if (links.length && !isDuplicateGroup(links)) block.links = links;
       return [block];
     }
 
     if (isFooterLike(el)) {
       blockCount++;
       const block: PageBlock = { id: nextBlockId(), type: "footer" };
-      const children = parseContainerChildren(el);
-      if (children.length) {
-        block.children = children;
-      } else {
-        const text = cleanText(visibleTextOf(el));
-        if (text) block.text = text;
-        const links = collectLinks(el);
-        if (links.length) block.links = links;
-      }
+      const text = cleanText(visibleTextOf(el));
+      if (text) block.text = text;
+      const links = collectLinks(el);
+      if (links.length && !isDuplicateGroup(links)) block.links = links;
       return [block];
     }
 
-    if (isNavLike(el)) {
+    if (isNavLike(el, hasMainNav)) {
       const links = collectLinks(el);
-      if (!links.length) return [];
+      if (!links.length || isDuplicateGroup(links)) return [];
+      hasMainNav = true;
       blockCount++;
       return [{ id: nextBlockId(), type: "nav", links }];
     }
@@ -360,6 +488,7 @@ export function buildPageModel(doc: Document): {
         .filter(Boolean);
       if (!items.length) return [];
       const links = collectLinks(el);
+      if (links.length && isDuplicateGroup(links)) return [];
       blockCount++;
       return [
         {
@@ -371,7 +500,6 @@ export function buildPageModel(doc: Document): {
       ];
     }
 
-    // Recurse into structural containers if they hold child elements that look like blocks
     const hasBlockDescendants =
       el.querySelector(
         "header, nav, footer, form, table, ul, ol, dl, marquee, h1, h2, h3, h4, h5, h6, p, blockquote, div, center, section, article, main, aside",
@@ -381,12 +509,11 @@ export function buildPageModel(doc: Document): {
       return parseContainerChildren(el);
     }
 
-    // Legacy bold/font title line (e.g. <center><font size="5"><b>Welcome</b></font></center>)
     if (/^(center|font|b|strong)$/i.test(tag)) {
       const text = cleanText(visibleTextOf(el));
       if (!text) return [];
       const hasBigFont =
-        tag === "font" && Number(el.getAttribute("size") ?? 0) >= 4 ||
+        (tag === "font" && Number(el.getAttribute("size") ?? 0) >= 4) ||
         el.querySelector("font[size='4'], font[size='5'], font[size='6'], font[size='7']") !== null;
       if ((hasBigFont || tag === "b" || tag === "strong") && text.length <= 100 && !el.querySelector("a[href]")) {
         blockCount++;
@@ -397,6 +524,15 @@ export function buildPageModel(doc: Document): {
     const text = cleanText(visibleTextOf(el));
     const links = collectLinks(el);
     if (!text && !links.length) return [];
+
+    // Text blocks that are mostly links become link lists rather than run-on paragraphs
+    const linkLen = links.reduce((sum, l) => sum + l.label.length, 0);
+    if (links.length >= 2 && (text.length === 0 || linkLen / text.length >= 0.55)) {
+      if (isDuplicateGroup(links)) return [];
+      blockCount++;
+      return [{ id: nextBlockId(), type: "list", items: links.map((l) => l.label), links }];
+    }
+
     blockCount++;
     return [
       {
@@ -408,11 +544,14 @@ export function buildPageModel(doc: Document): {
     ];
   };
 
-  const root = doc.body ?? doc.documentElement;
   const blocks = root ? parseContainerChildren(root) : [];
 
   return {
-    model: { title: cleanText(doc.title), blocks },
+    model: {
+      title: cleanText(doc.title),
+      blocks,
+      rawMetrics,
+    },
     registry,
   };
 }

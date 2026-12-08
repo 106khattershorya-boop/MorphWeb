@@ -105,6 +105,8 @@ interface Props {
   onClose: () => void;
   onImprove?: (fields: FieldInfo[]) => Promise<LayoutResult>;
   hasIframes?: boolean;
+  fallbackNote?: string;
+  onSwitchToFullPage?: () => void;
 }
 
 export function Overlay({
@@ -114,8 +116,12 @@ export function Overlay({
   onClose,
   onImprove = requestAiLayout,
   hasIframes = typeof document !== "undefined" && document.querySelectorAll("iframe").length > 0,
+  fallbackNote,
+  onSwitchToFullPage,
 }: Props) {
-  const [status, setStatus] = useState<StatusBanner>(null);
+  const [status, setStatus] = useState<StatusBanner>(
+    fallbackNote ? { kind: "info", message: fallbackNote } : null,
+  );
   const [layout, setLayout] = useState<LayoutResponse | null>(null);
   const [improving, setImproving] = useState(false);
   const [pageResponse, setPageResponse] = useState<string[]>([]);
@@ -279,6 +285,11 @@ export function Overlay({
                 ) : (
                   "Improve with AI"
                 )}
+              </button>
+            )}
+            {onSwitchToFullPage && (
+              <button type="button" className="btn-secondary" onClick={onSwitchToFullPage}>
+                Full page view
               </button>
             )}
             <button type="button" className="btn-secondary" onClick={onClose}>

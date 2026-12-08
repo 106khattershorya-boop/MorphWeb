@@ -19,7 +19,10 @@ interface Props {
   registry: Map<string, Element>;
   visible: boolean;
   onToggleVisible: (nextVisible: boolean) => void;
+  onSwitchToForm?: () => void;
 }
+
+const MAX_NAV_ITEMS = 8;
 
 function collectLinks(blocks: PageBlock[]): LinkInfo[] {
   return blocks.flatMap((b) => [
@@ -28,11 +31,10 @@ function collectLinks(blocks: PageBlock[]): LinkInfo[] {
   ]);
 }
 
-function collectTexts(blocks: PageBlock[]): string[] {
-  return blocks.flatMap((b) => [
-    ...(b.text ? [b.text] : []),
-    ...(b.children ? collectTexts(b.children) : []),
-  ]);
+function getRadioLegend(registry: Map<string, Element>, radioField: FieldInfo): string {
+  const el = registry.get(radioField.id);
+  const legend = el?.closest("fieldset")?.querySelector("legend")?.textContent?.trim();
+  return legend || "Choose one";
 }
 
 function FormBlock({
@@ -92,107 +94,133 @@ function FormBlock({
     if (submitField) clickOriginalButton(submitField);
   };
 
+  const renderField = (field: FieldInfo) => {
+    if (isButton(field)) {
+      return (
+        <button
+          key={field.id}
+          type="button"
+          className={isSubmitButton(field) ? "btn-primary" : undefined}
+          disabled={field.disabled}
+          onClick={() => clickOriginalButton(field)}
+        >
+          {field.label || "Button"}
+        </button>
+      );
+    }
+
+    const initial = getInitialFieldState(registry, field);
+    if (initial.unsupported) {
+      return (
+        <label key={field.id} htmlFor={field.id} className="field">
+          <span>{field.label || "Unlabelled field"}</span>
+          <input id={field.id} type="file" disabled />
+          <span>File inputs are not supported.</span>
+        </label>
+      );
+    }
+
+    const isCheckable =
+      field.tag === "input" && (field.type === "checkbox" || field.type === "radio");
+
+    if (isCheckable) {
+      return (
+        <label key={field.id} htmlFor={field.id} className="checkable">
+          <input
+            ref={(node) => registerCheckable(field.id, node)}
+            id={field.id}
+            type={field.type}
+            name={initial.radioName}
+            required={field.required}
+            disabled={field.disabled}
+            defaultChecked={initial.defaultChecked}
+            onChange={(e) => {
+              const result = syncCheckable(registry, field.id, e.currentTarget.checked);
+              if (!result.ok && isControlChecked(registry, field.id) === undefined) {
+                e.currentTarget.checked = !e.currentTarget.checked;
+              }
+              resyncCheckables();
+              handleAction(result);
+            }}
+          />
+          <span>
+            {field.label || "Unlabelled field"}
+            {field.required ? " *" : ""}
+          </span>
+        </label>
+      );
+    }
+
+    const common = {
+      id: field.id,
+      required: field.required,
+      disabled: field.disabled,
+      defaultValue: initial.defaultValue,
+      onChange: (
+        e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>,
+      ) => handleAction(updateControlValue(registry, field.id, e.currentTarget.value)),
+    };
+
+    return (
+      <label key={field.id} htmlFor={field.id} className="field">
+        <span>
+          {field.label || "Unlabelled field"}
+          {field.required ? " *" : ""}
+        </span>
+        {field.tag === "select" ? (
+          <select {...common}>
+            {field.options?.map((opt, i) => (
+              <option key={i}>{opt}</option>
+            ))}
+          </select>
+        ) : field.tag === "textarea" ? (
+          <textarea {...common} readOnly={field.readOnly} />
+        ) : (
+          <input
+            {...common}
+            type={field.type}
+            readOnly={field.readOnly}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleEnterSubmit();
+              }
+            }}
+          />
+        )}
+      </label>
+    );
+  };
+
+  // Group consecutive radio buttons with the same radioName into a <fieldset>
+  const groupedElements: React.ReactNode[] = [];
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i];
+    if (field.tag === "input" && field.type === "radio") {
+      const radioName = getInitialFieldState(registry, field).radioName;
+      const group: FieldInfo[] = [field];
+      while (
+        i + 1 < fields.length &&
+        fields[i + 1].tag === "input" &&
+        fields[i + 1].type === "radio" &&
+        getInitialFieldState(registry, fields[i + 1]).radioName === radioName
+      ) {
+        group.push(fields[++i]);
+      }
+      groupedElements.push(
+        <fieldset key={`radio-${group[0].id}`} className="radio-group">
+          <legend>{getRadioLegend(registry, group[0])}</legend>
+          {group.map(renderField)}
+        </fieldset>,
+      );
+    } else {
+      groupedElements.push(renderField(field));
+    }
+  }
+
   return (
     <section className="form-card" aria-label="Form">
-      <form onSubmit={(e) => e.preventDefault()}>
-        {fields.map((field) => {
-          if (isButton(field)) {
-            return (
-              <button
-                key={field.id}
-                type="button"
-                className={isSubmitButton(field) ? "btn-primary" : undefined}
-                disabled={field.disabled}
-                onClick={() => clickOriginalButton(field)}
-              >
-                {field.label || "Button"}
-              </button>
-            );
-          }
-
-          const initial = getInitialFieldState(registry, field);
-          if (initial.unsupported) {
-            return (
-              <label key={field.id} htmlFor={field.id} className="field">
-                <span>{field.label || "Unlabelled field"}</span>
-                <input id={field.id} type="file" disabled />
-                <span>File inputs are not supported.</span>
-              </label>
-            );
-          }
-
-          const isCheckable =
-            field.tag === "input" && (field.type === "checkbox" || field.type === "radio");
-
-          if (isCheckable) {
-            return (
-              <label key={field.id} htmlFor={field.id} className="checkable">
-                <input
-                  ref={(node) => registerCheckable(field.id, node)}
-                  id={field.id}
-                  type={field.type}
-                  name={initial.radioName}
-                  required={field.required}
-                  disabled={field.disabled}
-                  defaultChecked={initial.defaultChecked}
-                  onChange={(e) => {
-                    const result = syncCheckable(registry, field.id, e.currentTarget.checked);
-                    if (!result.ok && isControlChecked(registry, field.id) === undefined) {
-                      e.currentTarget.checked = !e.currentTarget.checked;
-                    }
-                    resyncCheckables();
-                    handleAction(result);
-                  }}
-                />
-                <span>
-                  {field.label || "Unlabelled field"}
-                  {field.required ? " *" : ""}
-                </span>
-              </label>
-            );
-          }
-
-          const common = {
-            id: field.id,
-            required: field.required,
-            disabled: field.disabled,
-            defaultValue: initial.defaultValue,
-            onChange: (
-              e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>,
-            ) => handleAction(updateControlValue(registry, field.id, e.currentTarget.value)),
-          };
-
-          return (
-            <label key={field.id} htmlFor={field.id} className="field">
-              <span>
-                {field.label || "Unlabelled field"}
-                {field.required ? " *" : ""}
-              </span>
-              {field.tag === "select" ? (
-                <select {...common}>
-                  {field.options?.map((opt, i) => (
-                    <option key={i}>{opt}</option>
-                  ))}
-                </select>
-              ) : field.tag === "textarea" ? (
-                <textarea {...common} readOnly={field.readOnly} />
-              ) : (
-                <input
-                  {...common}
-                  type={field.type}
-                  readOnly={field.readOnly}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleEnterSubmit();
-                    }
-                  }}
-                />
-              )}
-            </label>
-          );
-        })}
-      </form>
+      <form onSubmit={(e) => e.preventDefault()}>{groupedElements}</form>
       {pageResponse.length > 0 && (
         <section className="response-box" role="status" aria-label="Response from the page">
           <h3>Response from the page</h3>
@@ -207,7 +235,14 @@ function FormBlock({
   );
 }
 
-export function Redesign({ model, plan, registry, visible, onToggleVisible }: Props) {
+export function Redesign({
+  model,
+  plan,
+  registry,
+  visible,
+  onToggleVisible,
+  onSwitchToForm,
+}: Props) {
   const [fontScale, setFontScale] = useState(1);
   const [highContrast, setHighContrast] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -229,8 +264,29 @@ export function Redesign({ model, plan, registry, visible, onToggleVisible }: Pr
   const topbarBlocks = topbarSections.flatMap((s) =>
     s.blockIds.map((id) => blockById.get(id)).filter((b): b is PageBlock => Boolean(b)),
   );
-  const headerTexts = collectTexts(topbarBlocks.filter((b) => b.type === "header"));
-  const navLinks = collectLinks(topbarBlocks.filter((b) => b.type === "nav" || b.type === "header"));
+  const headerBlock = topbarBlocks.find((b) => b.type === "header");
+  const navLinks = collectLinks(topbarBlocks.filter((b) => b.type === "nav"));
+  const primaryNavLinks = navLinks.slice(0, MAX_NAV_ITEMS);
+  const extraNavLinks = navLinks.slice(MAX_NAV_ITEMS);
+
+  // Pair first hero with the first text block after it as an intro paragraph
+  const heroIdx = bodySections.findIndex((s) => s.component === "hero");
+  let consumedIntroId: string | null = null;
+  let introBlock: PageBlock | undefined;
+  if (heroIdx !== -1) {
+    for (let i = heroIdx + 1; i < bodySections.length; i++) {
+      if (bodySections[i].component === "content") {
+        const candidate = bodySections[i].blockIds
+          .map((id) => blockById.get(id))
+          .find((b) => b?.type === "text");
+        if (candidate) {
+          introBlock = candidate;
+          consumedIntroId = candidate.id;
+        }
+        break;
+      }
+    }
+  }
 
   return (
     <>
@@ -247,13 +303,16 @@ export function Redesign({ model, plan, registry, visible, onToggleVisible }: Pr
         <header className="topbar" role="banner">
           <div className="topbar-inner">
             <div className="topbar-row">
-              <div className="brand-group">
-                <span className="brand-tag">MorphWeb</span>
+              <div className="portal-brand">
                 <span className="site-title">
-                  {headerTexts[0] || model.title || "Untitled page"}
+                  {headerBlock?.text || model.title || "Untitled page"}
                 </span>
+                {headerBlock?.subtitle && (
+                  <span className="site-subtitle">{headerBlock.subtitle}</span>
+                )}
               </div>
               <div className="toolbar" role="toolbar" aria-label="Display controls">
+                <span className="brand-tag">MorphWeb</span>
                 <button
                   type="button"
                   aria-label="Decrease text size"
@@ -275,27 +334,49 @@ export function Redesign({ model, plan, registry, visible, onToggleVisible }: Pr
                 >
                   High contrast
                 </button>
+                {onSwitchToForm && (
+                  <button type="button" onClick={onSwitchToForm}>
+                    Form view
+                  </button>
+                )}
                 <button type="button" onClick={() => onToggleVisible(false)}>
                   Show original
                 </button>
               </div>
             </div>
 
-            {navLinks.length > 0 && (
-              <nav aria-label="Primary navigation">
+            {primaryNavLinks.length > 0 && (
+              <nav aria-label="Primary navigation" className="nav-row">
                 <ul className="nav-list">
-                  {navLinks.map((link) => (
+                  {primaryNavLinks.map((link) => (
                     <li key={link.id}>
                       <a
                         className="nav-link"
                         href={link.href}
                         onClick={(e) => handleLinkClick(e, link.id)}
                       >
-                        {link.label || link.href}
+                        {link.label}
                       </a>
                     </li>
                   ))}
                 </ul>
+                {extraNavLinks.length > 0 && (
+                  <details className="nav-more">
+                    <summary>More ({extraNavLinks.length})</summary>
+                    <div className="nav-more-menu">
+                      {extraNavLinks.map((link) => (
+                        <a
+                          key={link.id}
+                          className="nav-link"
+                          href={link.href}
+                          onClick={(e) => handleLinkClick(e, link.id)}
+                        >
+                          {link.label}
+                        </a>
+                      ))}
+                    </div>
+                  </details>
+                )}
               </nav>
             )}
           </div>
@@ -317,6 +398,7 @@ export function Redesign({ model, plan, registry, visible, onToggleVisible }: Pr
 
           {bodySections.map((sec, idx) => {
             const blocks = sec.blockIds
+              .filter((id) => id !== consumedIntroId)
               .map((id) => blockById.get(id))
               .filter((b): b is PageBlock => Boolean(b));
             if (!blocks.length) return null;
@@ -325,14 +407,39 @@ export function Redesign({ model, plan, registry, visible, onToggleVisible }: Pr
               return (
                 <section key={idx} className="hero">
                   <h1>{blocks[0].text || model.title}</h1>
+                  {introBlock?.text && <p className="hero-intro">{introBlock.text}</p>}
+                  {introBlock?.links && introBlock.links.length > 0 && (
+                    <div className="hero-actions">
+                      {introBlock.links.map((link) => (
+                        <a
+                          key={link.id}
+                          className="hero-btn"
+                          href={link.href}
+                          onClick={(e) => handleLinkClick(e, link.id)}
+                        >
+                          {link.label}
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </section>
               );
             }
 
             if (sec.component === "noticeStrip") {
+              const combined = blocks.map((b) => b.text ?? "").join(" ");
+              const isUrgent = /\b(urgent|alert|warning|deadline|closes)\b/i.test(combined);
+              const labelText = isUrgent ? "Urgent Notice" : "Notice";
+              const alreadyLabeled = isUrgent
+                ? /^urgent\s+notice\b/i.test(combined)
+                : /^notice\b/i.test(combined);
               return (
-                <section key={idx} className="notice-strip" aria-label="Notices">
-                  <span className="notice-label">Notice</span>
+                <section
+                  key={idx}
+                  className={`notice-strip${isUrgent ? " notice-urgent" : ""}`}
+                  aria-label="Notices"
+                >
+                  {!alreadyLabeled && <span className="notice-label">{labelText}</span>}
                   {blocks.map((b) => (
                     <p key={b.id}>{b.text}</p>
                   ))}
@@ -341,22 +448,41 @@ export function Redesign({ model, plan, registry, visible, onToggleVisible }: Pr
             }
 
             if (sec.component === "cardGrid") {
-              const cards = blocks.flatMap((b) =>
-                (b.links ?? []).map((link, i) => ({
-                  link,
-                  detail: b.items?.[i],
-                })),
-              );
+              const sectionHeading = blocks.find((b) => b.type === "heading");
+              const cards = blocks
+                .filter((b) => b.type !== "heading")
+                .flatMap((b) =>
+                  (b.links ?? []).map((link, i) => ({
+                    link,
+                    detail: b.items?.[i],
+                  })),
+                );
               return (
-                <section key={idx} className="card-grid" aria-label="Links">
-                  {cards.map(({ link, detail }) => (
-                    <div key={link.id} className="service-card">
-                      <a href={link.href} onClick={(e) => handleLinkClick(e, link.id)}>
-                        {link.label || link.href}
+                <section key={idx} className="card-section" aria-label={sectionHeading?.text || "Links"}>
+                  {sectionHeading?.text && <h2 className="section-heading">{sectionHeading.text}</h2>}
+                  <div className="card-grid">
+                    {cards.map(({ link, detail }) => (
+                      <a
+                        key={link.id}
+                        className="service-card"
+                        href={link.href}
+                        onClick={(e) => handleLinkClick(e, link.id)}
+                      >
+                        <span className="card-avatar" aria-hidden="true">
+                          {link.label.charAt(0).toUpperCase()}
+                        </span>
+                        <span className="card-body">
+                          <span className="card-title">{link.label}</span>
+                          {detail && detail !== link.label && (
+                            <span className="card-desc">{detail}</span>
+                          )}
+                        </span>
+                        <span className="card-arrow" aria-hidden="true">
+                          →
+                        </span>
                       </a>
-                      {detail && detail !== link.label && <p>{detail}</p>}
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </section>
               );
             }
@@ -436,7 +562,7 @@ export function Redesign({ model, plan, registry, visible, onToggleVisible }: Pr
                         <span key={link.id}>
                           {" "}
                           <a href={link.href} onClick={(e) => handleLinkClick(e, link.id)}>
-                            {link.label || link.href}
+                            {link.label}
                           </a>
                         </span>
                       ))}
@@ -455,7 +581,7 @@ export function Redesign({ model, plan, registry, visible, onToggleVisible }: Pr
                 s.blockIds.map((id) => blockById.get(id)).filter((b): b is PageBlock => Boolean(b)),
               )
               .map((b) => (
-                <p key={b.id}>{collectTexts([b]).join(" ")}</p>
+                <p key={b.id}>{b.text}</p>
               ))}
           </footer>
         )}
