@@ -1,4 +1,6 @@
 import type { FieldInfo } from "../content/extract";
+import { toSkeleton, type PageModel } from "../content/pageModel";
+import { validatePlan, type LayoutPlan } from "../redesign/plan";
 
 export interface LayoutField {
   id: string;
@@ -81,5 +83,32 @@ export async function requestAiLayout(fields: FieldInfo[]): Promise<LayoutResult
     return { ok: true, layout: validated };
   } catch {
     return { ok: false, message: "Could not reach AI layout service." };
+  }
+}
+
+export type PlanResult =
+  | { ok: true; plan: LayoutPlan }
+  | { ok: false; message: string };
+
+export async function requestAiPlan(model: PageModel): Promise<PlanResult> {
+  try {
+    const skeleton = toSkeleton(model);
+    const response = (await chrome.runtime.sendMessage({
+      type: "MORPHWEB_PLAN",
+      skeleton,
+    })) as { ok?: boolean; plan?: unknown; error?: string } | undefined;
+
+    if (!response?.ok) {
+      return { ok: false, message: response?.error || "Could not improve layout." };
+    }
+
+    const validated = validatePlan(response.plan, model);
+    if (!validated) {
+      return { ok: false, message: "Received an invalid layout plan from AI." };
+    }
+
+    return { ok: true, plan: validated };
+  } catch {
+    return { ok: false, message: "Could not reach AI plan service." };
   }
 }

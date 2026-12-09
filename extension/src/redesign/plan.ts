@@ -11,9 +11,12 @@ export type ComponentName =
   | "accordion"
   | "footer";
 
+export type PlanVariant = "compact" | "wide" | "cols-2" | "cols-3" | "cols-4";
+
 export interface LayoutSectionPlan {
   component: ComponentName;
   blockIds: string[];
+  variant?: PlanVariant;
 }
 
 export interface LayoutPlan {
@@ -31,6 +34,15 @@ const KNOWN_COMPONENTS = new Set<ComponentName>([
   "accordion",
   "footer",
 ]);
+
+const KNOWN_VARIANTS = new Set<PlanVariant>(["compact", "wide", "cols-2", "cols-3", "cols-4"]);
+
+const COMPONENT_BLOCK_TYPES: Partial<Record<ComponentName, Set<PageBlock["type"]>>> = {
+  cardGrid: new Set(["list", "nav", "heading"]),
+  dataTable: new Set(["table"]),
+  formCard: new Set(["form"]),
+  noticeStrip: new Set(["notice"]),
+};
 
 function mapBlockToComponent(block: PageBlock, seenHero: boolean): ComponentName {
   switch (block.type) {
@@ -92,31 +104,55 @@ export function buildDefaultPlan(model: PageModel): LayoutPlan {
 }
 
 export function validatePlan(plan: unknown, model: PageModel): LayoutPlan | null {
-  if (!plan || typeof plan !== "object") return null;
+  if (!plan || typeof plan !== "object" || Array.isArray(plan)) return null;
+  const planKeys = Object.keys(plan as Record<string, unknown>);
+  if (planKeys.some((k) => k !== "sections")) return null;
+
   const rawSections = (plan as { sections?: unknown }).sections;
   if (!Array.isArray(rawSections)) return null;
 
-  const knownIds = new Set(model.blocks.map((b) => b.id));
+  const blockTypeById = new Map(model.blocks.map((b) => [b.id, b.type]));
   const usedIds = new Set<string>();
   const sections: LayoutSectionPlan[] = [];
 
   for (const raw of rawSections) {
-    if (!raw || typeof raw !== "object") return null;
-    const sec = raw as { component?: unknown; blockIds?: unknown };
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const secKeys = Object.keys(raw as Record<string, unknown>);
+    if (secKeys.some((k) => k !== "component" && k !== "blockIds" && k !== "variant")) {
+      return null;
+    }
+
+    const sec = raw as { component?: unknown; blockIds?: unknown; variant?: unknown };
     if (typeof sec.component !== "string" || !KNOWN_COMPONENTS.has(sec.component as ComponentName)) {
+      return null;
+    }
+    const component = sec.component as ComponentName;
+    if (
+      sec.variant !== undefined &&
+      sec.variant !== null &&
+      (typeof sec.variant !== "string" || !KNOWN_VARIANTS.has(sec.variant as PlanVariant))
+    ) {
       return null;
     }
     if (!Array.isArray(sec.blockIds)) return null;
 
+    const allowedTypes = COMPONENT_BLOCK_TYPES[component];
     const blockIds: string[] = [];
     for (const id of sec.blockIds) {
-      if (typeof id !== "string" || !knownIds.has(id) || usedIds.has(id)) {
+      if (typeof id !== "string" || !blockTypeById.has(id) || usedIds.has(id)) {
+        return null;
+      }
+      if (allowedTypes && !allowedTypes.has(blockTypeById.get(id)!)) {
         return null;
       }
       usedIds.add(id);
       blockIds.push(id);
     }
-    sections.push({ component: sec.component as ComponentName, blockIds });
+    const out: LayoutSectionPlan = { component, blockIds };
+    if (typeof sec.variant === "string") {
+      out.variant = sec.variant as PlanVariant;
+    }
+    sections.push(out);
   }
 
   return { sections };

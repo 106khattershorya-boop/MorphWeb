@@ -130,6 +130,33 @@ describe("validatePlan", () => {
       ),
     ).toBeNull();
   });
+
+  it("rejects wrong component for block type, invalid variant, and extra fields", () => {
+    expect(
+      validatePlan({ sections: [{ component: "cardGrid", blockIds: ["blk-5"] }] }, sampleModel),
+    ).toBeNull();
+    expect(
+      validatePlan({ sections: [{ component: "dataTable", blockIds: ["blk-7"] }] }, sampleModel),
+    ).toBeNull();
+    expect(
+      validatePlan({ sections: [{ component: "formCard", blockIds: ["blk-6"] }] }, sampleModel),
+    ).toBeNull();
+    expect(
+      validatePlan({ sections: [{ component: "noticeStrip", blockIds: ["blk-4"] }] }, sampleModel),
+    ).toBeNull();
+    expect(
+      validatePlan(
+        { sections: [{ component: "cardGrid", blockIds: ["blk-4"], variant: "cols-9" }] },
+        sampleModel,
+      ),
+    ).toBeNull();
+    expect(
+      validatePlan(
+        { sections: [{ component: "hero", blockIds: ["blk-2"], extraText: "nope" }] },
+        sampleModel,
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("scorePageQuality", () => {

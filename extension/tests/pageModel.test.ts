@@ -112,13 +112,14 @@ describe("buildPageModel on demo/govt-portal", () => {
 });
 
 describe("toSkeleton sanitization and filtering", () => {
-  it("redacts emails and long digits, trims headings to 80 and link labels to 40, and skips hidden/overlay nodes", () => {
+  it("omits title, skips headings with @ or digits, trims headings to 60 and link labels to 40, and skips hidden/overlay nodes", () => {
     document.body.innerHTML = `
       <div id="morphweb-root"><p>Overlay secret</p></div>
       <script>console.log("ignore")</script>
       <style>.x{}</style>
       <div hidden><p>Hidden secret</p></div>
-      <h1>${"H".repeat(60)} contact admin@example.com ref 1234567890</h1>
+      <h1>${"H".repeat(75)}</h1>
+      <h2>Contact admin@example.com ref 1234567890</h2>
       <nav>
         <a href="/go?token=abc">${"LinkLabel-".repeat(6)}</a>
         <a href="/about">About</a>
@@ -130,16 +131,19 @@ describe("toSkeleton sanitization and filtering", () => {
     const skeleton = toSkeleton(model);
     const json = JSON.stringify(skeleton);
 
+    expect("title" in skeleton).toBe(false);
     expect(json).not.toContain("Overlay secret");
     expect(json).not.toContain("Hidden secret");
     expect(json).not.toContain("Paragraph body text");
     expect(json).not.toContain("admin@example.com");
     expect(json).not.toContain("1234567890");
     expect(json).not.toContain("?token=abc");
+    expect(json).not.toContain("Title T");
 
-    expect(skeleton.title.length).toBeLessThanOrEqual(80);
-    const heading = skeleton.blocks.find((b) => b.type === "heading")!;
-    expect(heading.text!.length).toBeLessThanOrEqual(80);
+    const headings = skeleton.blocks.filter((b) => b.type === "heading");
+    expect(headings[0].text).toBe("H".repeat(60));
+    expect("text" in headings[1]).toBe(false);
+
     const nav = skeleton.blocks.find((b) => b.type === "nav")!;
     for (const link of nav.links!) {
       expect(link.label.length).toBeLessThanOrEqual(40);

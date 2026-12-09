@@ -174,6 +174,22 @@
   color: #ffffff;
 }
 
+.ai-badge {
+  font-size: 0.72em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.ai-note {
+  font-size: 0.8em;
+  color: var(--muted);
+}
+
 @media (prefers-color-scheme: dark) {
   .brand-tag {
     color: #0f172a;
@@ -347,6 +363,18 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 16px;
+}
+
+.card-grid[data-variant="cols-2"] {
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+}
+
+.card-grid[data-variant="cols-3"] {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.card-grid[data-variant="cols-4"] {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
 }
 
 .service-card {

@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import type { FieldInfo } from "../src/content/extract";
-import { requestAiLayout, toLayoutPayload, validateLayoutResponse } from "../src/overlay/layout";
+import { buildPageModel } from "../src/content/pageModel";
+import {
+  requestAiLayout,
+  requestAiPlan,
+  toLayoutPayload,
+  validateLayoutResponse,
+} from "../src/overlay/layout";
 
 const sampleFields: FieldInfo[] = [
   {
@@ -149,6 +155,63 @@ describe("requestAiLayout", () => {
     expect(await requestAiLayout(sampleFields)).toEqual({
       ok: false,
       message: "Received an invalid layout from AI.",
+    });
+  });
+});
+
+describe("requestAiPlan", () => {
+  it("sends only skeleton data without paragraph text, table cells, or URLs, and validates response", async () => {
+    document.body.innerHTML = `
+      <nav><a href="https://secret.example/path?token=123">Home</a><a href="/about">About</a></nav>
+      <h1>Portal Heading</h1>
+      <p>Sensitive paragraph body text that must never be sent</p>
+      <table><thead><tr><th>Col</th></tr></thead><tbody><tr><td>Secret cell data</td></tr></tbody></table>`;
+
+    const { model } = buildPageModel(document);
+    const sendMessage = vi.fn().mockResolvedValue({
+      ok: true,
+      plan: {
+        sections: [
+          { component: "topbar", blockIds: [model.blocks[0].id], variant: "compact" },
+          { component: "hero", blockIds: [model.blocks[1].id] },
+          { component: "content", blockIds: [model.blocks[2].id] },
+          { component: "dataTable", blockIds: [model.blocks[3].id] },
+        ],
+      },
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = { runtime: { sendMessage } };
+
+    const res = await requestAiPlan(model);
+    expect(res.ok).toBe(true);
+
+    const sentPayload = sendMessage.mock.calls[0][0] as { skeleton: Record<string, unknown> };
+    expect("title" in sentPayload.skeleton).toBe(false);
+
+    const sentJson = JSON.stringify(sentPayload);
+    expect(sentJson).not.toContain("Sensitive paragraph body text");
+    expect(sentJson).not.toContain("Secret cell data");
+    expect(sentJson).not.toContain("https://secret.example");
+    expect(sentJson).not.toContain("?token=123");
+  });
+
+  it("returns an error when background fails or plan is invalid", async () => {
+    document.body.innerHTML = `<h1>Title</h1><p>Body</p>`;
+    const { model } = buildPageModel(document);
+    const sendMessage = vi.fn().mockResolvedValue({ ok: false, error: "AI plan request timed out." });
+    (globalThis as unknown as { chrome: unknown }).chrome = { runtime: { sendMessage } };
+
+    expect(await requestAiPlan(model)).toEqual({
+      ok: false,
+      message: "AI plan request timed out.",
+    });
+
+    sendMessage.mockResolvedValue({
+      ok: true,
+      plan: { sections: [{ component: "dataTable", blockIds: [model.blocks[0].id] }] },
+    });
+    expect(await requestAiPlan(model)).toEqual({
+      ok: false,
+      message: "Received an invalid layout plan from AI.",
     });
   });
 });

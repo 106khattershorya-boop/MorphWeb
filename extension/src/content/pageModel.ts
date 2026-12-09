@@ -80,7 +80,6 @@ export interface SkeletonBlock {
 }
 
 export interface PageSkeleton {
-  title: string;
   blockCount: number;
   blocks: SkeletonBlock[];
 }
@@ -561,7 +560,9 @@ function toSkeletonBlock(block: PageBlock, order: number): SkeletonBlock {
 
   if (block.type === "heading" && block.text) {
     out.level = block.level;
-    out.text = redact(block.text).slice(0, 80);
+    if (!/\d{4,}|@/.test(block.text)) {
+      out.text = redact(block.text).slice(0, 60);
+    }
   } else if (block.type === "nav") {
     const links = block.links ?? [];
     out.linkCount = links.length;
@@ -607,7 +608,6 @@ function toSkeletonBlock(block: PageBlock, order: number): SkeletonBlock {
  */
 export function toSkeleton(model: PageModel): PageSkeleton {
   return {
-    title: redact(model.title).slice(0, 80),
     blockCount: model.blocks.length,
     blocks: model.blocks.map((block, idx) => toSkeletonBlock(block, idx)),
   };

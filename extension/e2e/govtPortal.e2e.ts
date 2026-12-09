@@ -128,3 +128,68 @@ test("redesigns every demo/govt-portal page, navigates via links, and submits th
     await server.close();
   }
 });
+
+test("portal home applies valid mocked /plan AI layout and falls back on invalid /plan response", async ({
+  page,
+}) => {
+  const server = await startStaticServer();
+  const bundle = findContentBundle();
+
+  try {
+    await page.addInitScript(() => {
+      let callCount = 0;
+      (window as unknown as { chrome: unknown }).chrome = {
+        runtime: {
+          sendMessage: async (msg: { type?: string; skeleton?: { blocks?: Array<{ id: string; type: string }> } }) => {
+            if (msg?.type !== "MORPHWEB_PLAN") return { ok: false };
+            callCount++;
+            const blocks = msg.skeleton?.blocks ?? [];
+            if (callCount === 1) {
+              const header = blocks.find((b) => b.type === "header");
+              const nav = blocks.find((b) => b.type === "nav");
+              const heading = blocks.find((b) => b.type === "heading");
+              const notice = blocks.find((b) => b.type === "notice");
+              return {
+                ok: true,
+                plan: {
+                  sections: [
+                    ...(header && nav ? [{ component: "topbar", blockIds: [header.id, nav.id] }] : []),
+                    ...(notice ? [{ component: "noticeStrip", blockIds: [notice.id] }] : []),
+                    ...(heading ? [{ component: "hero", blockIds: [heading.id], variant: "wide" }] : []),
+                  ],
+                },
+              };
+            }
+            // Invalid plan: dataTable on a notice block
+            const notice = blocks.find((b) => b.type === "notice");
+            return {
+              ok: true,
+              plan: {
+                sections: [{ component: "dataTable", blockIds: [notice ? notice.id : "blk-0"] }],
+              },
+            };
+          },
+        },
+      };
+    });
+
+    await page.goto(`${server.url}/demo/govt-portal/index.html`);
+    await page.evaluate(async (bundleUrl) => {
+      const mod = await import(bundleUrl);
+      mod.onExecute();
+    }, `/dist/assets/${bundle}`);
+
+    const root = page.locator("#morphweb-root");
+    await root.getByRole("button", { name: "Improve layout with AI" }).click();
+    await expect(root.locator(".ai-badge")).toHaveText("AI layout");
+
+    await root.getByRole("button", { name: "Use default layout" }).click();
+    await expect(root.locator(".ai-badge")).toHaveCount(0);
+
+    await root.getByRole("button", { name: "Improve layout with AI" }).click();
+    await expect(root.locator(".ai-badge")).toHaveCount(0);
+    await expect(root.getByRole("status")).toContainText("Received an invalid layout plan from AI.");
+  } finally {
+    await server.close();
+  }
+});

@@ -10,8 +10,9 @@ import {
   type ActionResult,
 } from "../overlay/actions";
 import { observePageResponse } from "../overlay/observeResponse";
+import { requestAiPlan, type PlanResult } from "../overlay/layout";
 import { isButton, isSubmitButton } from "../overlay/pickForm";
-import type { LayoutPlan } from "./plan";
+import { validatePlan, type LayoutPlan } from "./plan";
 
 interface Props {
   model: PageModel;
@@ -20,6 +21,7 @@ interface Props {
   visible: boolean;
   onToggleVisible: (nextVisible: boolean) => void;
   onSwitchToForm?: () => void;
+  onImprovePlan?: (model: PageModel) => Promise<PlanResult>;
 }
 
 const MAX_NAV_ITEMS = 8;
@@ -242,12 +244,37 @@ export function Redesign({
   visible,
   onToggleVisible,
   onSwitchToForm,
+  onImprovePlan = requestAiPlan,
 }: Props) {
   const [fontScale, setFontScale] = useState(1);
   const [highContrast, setHighContrast] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const [aiPlan, setAiPlan] = useState<LayoutPlan | null>(null);
+  const [improving, setImproving] = useState(false);
+  const improvingRef = useRef(false);
 
+  const activePlan = aiPlan ?? plan;
   const blockById = new Map(model.blocks.map((b) => [b.id, b]));
+
+  const handleImprovePlanClick = async () => {
+    if (improvingRef.current) return;
+    improvingRef.current = true;
+    setImproving(true);
+    setStatus(null);
+    const result = await onImprovePlan(model);
+    improvingRef.current = false;
+    setImproving(false);
+    if (result.ok) {
+      const valid = validatePlan(result.plan, model);
+      if (valid) {
+        setAiPlan(valid);
+        return;
+      }
+      setStatus("Received an invalid layout plan from AI.");
+      return;
+    }
+    setStatus(result.message);
+  };
 
   const handleLinkClick = (e: React.MouseEvent, linkId: string) => {
     e.preventDefault();
@@ -255,11 +282,11 @@ export function Redesign({
     setStatus(res.ok ? null : res.message);
   };
 
-  const topbarSections = plan.sections.filter((s) => s.component === "topbar");
-  const bodySections = plan.sections.filter(
+  const topbarSections = activePlan.sections.filter((s) => s.component === "topbar");
+  const bodySections = activePlan.sections.filter(
     (s) => s.component !== "topbar" && s.component !== "footer",
   );
-  const footerSections = plan.sections.filter((s) => s.component === "footer");
+  const footerSections = activePlan.sections.filter((s) => s.component === "footer");
 
   const topbarBlocks = topbarSections.flatMap((s) =>
     s.blockIds.map((id) => blockById.get(id)).filter((b): b is PageBlock => Boolean(b)),
@@ -313,6 +340,20 @@ export function Redesign({
               </div>
               <div className="toolbar" role="toolbar" aria-label="Display controls">
                 <span className="brand-tag">MorphWeb</span>
+                {aiPlan && <span className="ai-badge">AI layout</span>}
+                <button
+                  type="button"
+                  disabled={improving}
+                  onClick={handleImprovePlanClick}
+                >
+                  {improving ? "Improving..." : "Improve layout with AI"}
+                </button>
+                <span className="ai-note">Sends menu labels and headings, not page text.</span>
+                {aiPlan && (
+                  <button type="button" onClick={() => setAiPlan(null)}>
+                    Use default layout
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="Decrease text size"
@@ -458,9 +499,14 @@ export function Redesign({
                   })),
                 );
               return (
-                <section key={idx} className="card-section" aria-label={sectionHeading?.text || "Links"}>
+                <section
+                  key={idx}
+                  className="card-section"
+                  data-variant={sec.variant}
+                  aria-label={sectionHeading?.text || "Links"}
+                >
                   {sectionHeading?.text && <h2 className="section-heading">{sectionHeading.text}</h2>}
-                  <div className="card-grid">
+                  <div className="card-grid" data-variant={sec.variant}>
                     {cards.map(({ link, detail }) => (
                       <a
                         key={link.id}

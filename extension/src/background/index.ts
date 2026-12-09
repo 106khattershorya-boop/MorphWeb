@@ -1,6 +1,7 @@
 import extractorScript from "../content/index.ts?script";
 
 const LAYOUT_URL = "http://127.0.0.1:8001/layout";
+const PLAN_URL = "http://127.0.0.1:8001/plan";
 const LAYOUT_TIMEOUT_MS = 10_000;
 
 const tabKey = (tabId: number) => `tab:${tabId}`;
@@ -72,6 +73,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     }
     return false;
+  }
+
+  if (message?.type === "MORPHWEB_PLAN") {
+    (async () => {
+      try {
+        const res = await fetch(PLAN_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(message.skeleton),
+          signal: AbortSignal.timeout(LAYOUT_TIMEOUT_MS),
+        });
+        if (!res.ok) {
+          sendResponse({ ok: false, error: `Plan service returned ${res.status}.` });
+          return;
+        }
+        const plan = await res.json();
+        sendResponse({ ok: true, plan });
+      } catch (err) {
+        const isTimeout = err instanceof DOMException && err.name === "TimeoutError";
+        sendResponse({
+          ok: false,
+          error: isTimeout ? "AI plan request timed out." : "Could not reach AI plan service.",
+        });
+      }
+    })();
+
+    return true;
   }
 
   if (message?.type !== "MORPHWEB_LAYOUT") return false;

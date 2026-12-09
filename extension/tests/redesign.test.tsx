@@ -2,7 +2,8 @@
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildPageModel } from "../src/content/pageModel";
+import { buildPageModel, type PageModel } from "../src/content/pageModel";
+import type { PlanResult } from "../src/overlay/layout";
 import { buildDefaultPlan } from "../src/redesign/plan";
 import { Redesign } from "../src/redesign/Redesign";
 
@@ -16,7 +17,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mountRedesign(html: string) {
+function mountRedesign(html: string, onImprovePlan?: (model: PageModel) => Promise<PlanResult>) {
   const page = document.createElement("div");
   page.innerHTML = html;
   document.body.append(page);
@@ -36,6 +37,7 @@ function mountRedesign(html: string) {
         registry={registry}
         visible={visible}
         onToggleVisible={setVisible}
+        onImprovePlan={onImprovePlan}
       />
     );
   }
@@ -179,5 +181,56 @@ describe("Redesign", () => {
     expect(host.querySelector(".notice-strip")?.textContent).toContain("URGENT NOTICE: Office closed tomorrow.");
     expect(host.querySelector(".card-section .section-heading")?.textContent).toBe("Quick Links");
     expect(Array.from(host.querySelectorAll(".card-avatar")).map((el) => el.textContent)).toEqual(["W", "P"]);
+  });
+
+  it("improves layout with AI only when clicked, allows reverting to default, and falls back on error", async () => {
+    const onImprovePlan = vi
+      .fn<(model: PageModel) => Promise<PlanResult>>()
+      .mockResolvedValueOnce({
+        ok: true,
+        plan: {
+          sections: [
+            { component: "noticeStrip", blockIds: ["blk-1"] },
+            { component: "hero", blockIds: ["blk-0"], variant: "wide" },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        message: "AI plan request timed out.",
+      });
+
+    const { host } = mountRedesign(`<h1>Portal</h1><marquee>Notice text</marquee>`, onImprovePlan);
+
+    expect(onImprovePlan).not.toHaveBeenCalled();
+    expect(host.querySelector(".ai-badge")).toBeNull();
+    expect(host.querySelector(".ai-note")?.textContent).toBe(
+      "Sends menu labels and headings, not page text.",
+    );
+
+    const improveBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "Improve layout with AI",
+    )!;
+    await act(async () => {
+      improveBtn.click();
+    });
+
+    expect(onImprovePlan).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".ai-badge")?.textContent).toBe("AI layout");
+
+    const defaultBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "Use default layout",
+    )!;
+    await act(async () => {
+      defaultBtn.click();
+    });
+    expect(host.querySelector(".ai-badge")).toBeNull();
+
+    // Second click fails -> keeps default plan and shows status message
+    await act(async () => {
+      improveBtn.click();
+    });
+    expect(host.querySelector(".ai-badge")).toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("AI plan request timed out.");
   });
 });
