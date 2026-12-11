@@ -5,7 +5,7 @@ import indexHtml from "../../demo/govt-portal/index.html?raw";
 import noticesHtml from "../../demo/govt-portal/notices.html?raw";
 import servicesHtml from "../../demo/govt-portal/services.html?raw";
 import { buildPageModel, type PageModel } from "../src/content/pageModel";
-import { buildDefaultPlan, hasUsefulBlocks, scorePageQuality, validatePlan } from "../src/redesign/plan";
+import { buildDefaultPlan, checkPlanCoverage, hasUsefulBlocks, scorePageQuality, validatePlan } from "../src/redesign/plan";
 
 const sampleModel: PageModel = {
   title: "Portal",
@@ -106,43 +106,99 @@ describe("buildDefaultPlan", () => {
 });
 
 describe("validatePlan", () => {
-  it("accepts a valid plan", () => {
+  it("accepts a valid plan and appends unmentioned blocks in default order", () => {
     const plan = buildDefaultPlan(sampleModel);
-    expect(validatePlan(plan, sampleModel)).toEqual(plan);
+    expect(validatePlan(plan, sampleModel)).toEqual({
+      template: "single",
+      density: "comfortable",
+      ...plan,
+    });
+
+    // Heading leading a cardGrid is accepted; unmentioned blocks are appended
+    const partial = validatePlan(
+      { sections: [{ component: "cardGrid", blockIds: ["blk-2", "blk-4"] }] },
+      sampleModel,
+    );
+    expect(partial).not.toBeNull();
+    expect(partial!.sections[0]).toEqual({ component: "cardGrid", blockIds: ["blk-2", "blk-4"] });
+    expect(checkPlanCoverage(partial!, sampleModel)).toEqual({ ok: true, missingIds: [] });
   });
 
-  it("rejects unknown component names, unknown block ids, and duplicate block ids", () => {
+  it("preserves every block including blk-4 on demo/govt-portal/index.html when AI plan drops blk-4", () => {
+    const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+    const { model } = buildPageModel(doc);
+    const defaultPlan = buildDefaultPlan(model);
+    const withoutBlk4 = defaultPlan.sections
+      .map((s) => ({ ...s, blockIds: s.blockIds.filter((id) => id !== "blk-4") }))
+      .filter((s) => s.blockIds.length > 0);
+
+    const validated = validatePlan({ sections: withoutBlk4 }, model)!;
+    expect(validated).not.toBeNull();
+    expect(checkPlanCoverage(validated, model)).toEqual({ ok: true, missingIds: [] });
+    expect(validated.sections.flatMap((s) => s.blockIds)).toContain("blk-4");
+  });
+
+  it("validates template, placement, density, and primaryLinkIds", () => {
+    const valid = validatePlan(
+      {
+        template: "withSidebar",
+        density: "compact",
+        primaryLinkIds: ["mw-0", "mw-999", "mw-1", "mw-0"],
+        sections: [
+          { component: "hero", blockIds: ["blk-2"], placement: "main" },
+          { component: "cardGrid", blockIds: ["blk-4"], variant: "cols-2", placement: "side" },
+        ],
+      },
+      sampleModel,
+    )!;
+    expect(valid.template).toBe("withSidebar");
+    expect(valid.density).toBe("compact");
+    expect(valid.primaryLinkIds).toEqual(["mw-0", "mw-1"]);
+    expect(valid.sections[1].placement).toBe("side");
+
+    // side placement repaired to main if template !== withSidebar
+    const repairedSide = validatePlan(
+      {
+        template: "dashboard",
+        sections: [{ component: "hero", blockIds: ["blk-2"], placement: "side" }],
+      },
+      sampleModel,
+    )!;
+    expect(repairedSide.sections[0].placement).toBe("main");
+
+    expect(
+      validatePlan({ template: "unknownTemplate", sections: [{ component: "hero", blockIds: ["blk-2"] }] }, sampleModel),
+    ).toBeNull();
+    expect(
+      validatePlan({ density: "tiny", sections: [{ component: "hero", blockIds: ["blk-2"] }] }, sampleModel),
+    ).toBeNull();
+  });
+
+  it("drops bad sections while keeping good ones, and returns null if no valid sections remain", () => {
+    const mixed = validatePlan(
+      {
+        sections: [
+          { component: "dataTable", blockIds: ["blk-2"] }, // heading alone in dataTable -> dropped
+          { component: "hero", blockIds: ["blk-2"] }, // valid
+        ],
+      },
+      sampleModel,
+    );
+    expect(mixed).not.toBeNull();
+    expect(mixed!.sections[0]).toEqual({ component: "hero", blockIds: ["blk-2"] });
+
+    // No valid sections remain -> null
+    expect(
+      validatePlan({ sections: [{ component: "dataTable", blockIds: ["blk-2"] }] }, sampleModel),
+    ).toBeNull();
+  });
+
+  it("rejects unknown component names, invalid variant, and extra fields", () => {
     expect(
       validatePlan({ sections: [{ component: "bogus", blockIds: ["blk-0"] }] }, sampleModel),
     ).toBeNull();
     expect(
       validatePlan({ sections: [{ component: "hero", blockIds: ["blk-999"] }] }, sampleModel),
-    ).toBeNull();
-    expect(
-      validatePlan(
-        {
-          sections: [
-            { component: "hero", blockIds: ["blk-2"] },
-            { component: "content", blockIds: ["blk-2"] },
-          ],
-        },
-        sampleModel,
-      ),
-    ).toBeNull();
-  });
-
-  it("rejects wrong component for block type, invalid variant, and extra fields", () => {
-    expect(
-      validatePlan({ sections: [{ component: "cardGrid", blockIds: ["blk-5"] }] }, sampleModel),
-    ).toBeNull();
-    expect(
-      validatePlan({ sections: [{ component: "dataTable", blockIds: ["blk-7"] }] }, sampleModel),
-    ).toBeNull();
-    expect(
-      validatePlan({ sections: [{ component: "formCard", blockIds: ["blk-6"] }] }, sampleModel),
-    ).toBeNull();
-    expect(
-      validatePlan({ sections: [{ component: "noticeStrip", blockIds: ["blk-4"] }] }, sampleModel),
     ).toBeNull();
     expect(
       validatePlan(
@@ -156,6 +212,33 @@ describe("validatePlan", () => {
         sampleModel,
       ),
     ).toBeNull();
+  });
+
+  it("repairs swapped text blocks back to original relative order while preserving placement", () => {
+    const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+    const { model } = buildPageModel(doc);
+    const repaired = validatePlan(
+      {
+        template: "withSidebar",
+        sections: [
+          { component: "hero", blockIds: ["blk-3"], placement: "main" },
+          { component: "content", blockIds: ["blk-5"], placement: "main" },
+          { component: "content", blockIds: ["blk-4"], placement: "side" },
+        ],
+      },
+      model,
+    )!;
+
+    expect(repaired.sections[1]).toEqual({
+      component: "content",
+      blockIds: ["blk-4"],
+      placement: "main",
+    });
+    expect(repaired.sections[2]).toEqual({
+      component: "content",
+      blockIds: ["blk-5"],
+      placement: "side",
+    });
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FieldInfo } from "../content/extract";
 import type { LinkInfo, PageBlock, PageModel } from "../content/pageModel";
 import {
@@ -12,7 +12,13 @@ import {
 import { observePageResponse } from "../overlay/observeResponse";
 import { requestAiPlan, type PlanResult } from "../overlay/layout";
 import { isButton, isSubmitButton } from "../overlay/pickForm";
-import { validatePlan, type LayoutPlan } from "./plan";
+import {
+  buildDefaultPlan,
+  checkPlanCoverage,
+  validatePlan,
+  type LayoutPlan,
+  type LayoutSectionPlan,
+} from "./plan";
 
 interface Props {
   model: PageModel;
@@ -31,6 +37,46 @@ function collectLinks(blocks: PageBlock[]): LinkInfo[] {
     ...(b.links ?? []),
     ...(b.children ? collectLinks(b.children) : []),
   ]);
+}
+
+function hasExactRenderedCoverage(shellEl: HTMLElement, model: PageModel): boolean {
+  const expectedCounts = new Map<string, number>();
+  const addExpected = (raw: string | undefined) => {
+    const text = (raw ?? "").trim();
+    if (!text) return;
+    expectedCounts.set(text, (expectedCounts.get(text) ?? 0) + 1);
+  };
+
+  for (const b of model.blocks) {
+    if (b.type === "text" || b.type === "notice" || b.type === "heading") {
+      addExpected(b.text);
+    } else if (b.type === "list") {
+      for (const item of b.items ?? []) addExpected(item);
+      if (!b.items?.length) {
+        for (const link of b.links ?? []) addExpected(link.label);
+      }
+    } else if (b.type === "nav") {
+      for (const link of b.links ?? []) addExpected(link.label);
+    }
+  }
+
+  const renderedNodes = shellEl.querySelectorAll(
+    ".nav-link, .hero h1, .hero-intro, .notice-strip p, .card-title, .card-desc, .section-heading, .content-card h2, .content-card p, .content-card li",
+  );
+  const actualCounts = new Map<string, number>();
+  renderedNodes.forEach((node) => {
+    // For content-card p with inline links, count the full paragraph text
+    const text = (node.textContent ?? "").trim();
+    if (!text) return;
+    actualCounts.set(text, (actualCounts.get(text) ?? 0) + 1);
+  });
+
+  for (const [text, expected] of expectedCounts) {
+    if ((actualCounts.get(text) ?? 0) !== expected) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function getRadioLegend(registry: Map<string, Element>, radioField: FieldInfo): string {
@@ -252,9 +298,30 @@ export function Redesign({
   const [aiPlan, setAiPlan] = useState<LayoutPlan | null>(null);
   const [improving, setImproving] = useState(false);
   const improvingRef = useRef(false);
+  const shellRef = useRef<HTMLDivElement | null>(null);
 
-  const activePlan = aiPlan ?? plan;
+  const rawPlan = aiPlan ?? plan;
+  const coverage = checkPlanCoverage(rawPlan, model);
+  const activePlan: LayoutPlan = coverage.ok
+    ? rawPlan
+    : {
+        ...rawPlan,
+        sections: [
+          ...rawPlan.sections,
+          ...buildDefaultPlan({
+            ...model,
+            blocks: model.blocks.filter((b) => coverage.missingIds.includes(b.id)),
+          }).sections,
+        ],
+      };
+
+  const template = activePlan.template ?? "single";
+  const density = activePlan.density ?? "comfortable";
   const blockById = new Map(model.blocks.map((b) => [b.id, b]));
+  const linkById = new Map(collectLinks(model.blocks).map((l) => [l.id, l]));
+  const primaryLinks = (activePlan.primaryLinkIds ?? [])
+    .map((id) => linkById.get(id))
+    .filter((l): l is LinkInfo => Boolean(l));
 
   const handleImprovePlanClick = async () => {
     if (improvingRef.current) return;
@@ -267,6 +334,15 @@ export function Redesign({
     if (result.ok) {
       const valid = validatePlan(result.plan, model);
       if (valid) {
+        console.log("[MorphWeb] applied plan:", {
+          template: valid.template ?? "single",
+          density: valid.density ?? "comfortable",
+          sections: valid.sections.map((s) => ({
+            component: s.component,
+            blockIds: s.blockIds,
+            placement: s.placement ?? "main",
+          })),
+        });
         setAiPlan(valid);
         return;
       }
@@ -287,6 +363,14 @@ export function Redesign({
     (s) => s.component !== "topbar" && s.component !== "footer",
   );
   const footerSections = activePlan.sections.filter((s) => s.component === "footer");
+  const mainSections =
+    template === "withSidebar"
+      ? bodySections.filter((s) => s.placement !== "side")
+      : bodySections;
+  const sideSections =
+    template === "withSidebar"
+      ? bodySections.filter((s) => s.placement === "side")
+      : [];
 
   const topbarBlocks = topbarSections.flatMap((s) =>
     s.blockIds.map((id) => blockById.get(id)).filter((b): b is PageBlock => Boolean(b)),
@@ -296,30 +380,37 @@ export function Redesign({
   const primaryNavLinks = navLinks.slice(0, MAX_NAV_ITEMS);
   const extraNavLinks = navLinks.slice(MAX_NAV_ITEMS);
 
-  // Pair first hero with the first text block after it as an intro paragraph
-  const heroIdx = bodySections.findIndex((s) => s.component === "hero");
+  // Hero intro is always the first text block after the hero heading in ORIGINAL page order
+  const heroSection = bodySections.find((s) => s.component === "hero");
   let consumedIntroId: string | null = null;
   let introBlock: PageBlock | undefined;
-  if (heroIdx !== -1) {
-    for (let i = heroIdx + 1; i < bodySections.length; i++) {
-      if (bodySections[i].component === "content") {
-        const candidate = bodySections[i].blockIds
-          .map((id) => blockById.get(id))
-          .find((b) => b?.type === "text");
-        if (candidate) {
-          introBlock = candidate;
-          consumedIntroId = candidate.id;
-        }
-        break;
+  if (heroSection && heroSection.blockIds[0]) {
+    const heroModelIdx = model.blocks.findIndex((b) => b.id === heroSection.blockIds[0]);
+    if (heroModelIdx !== -1) {
+      const candidate = model.blocks.slice(heroModelIdx + 1).find((b) => b.type === "text");
+      if (candidate) {
+        introBlock = candidate;
+        consumedIntroId = candidate.id;
       }
     }
   }
 
+  useLayoutEffect(() => {
+    if (!aiPlan || !shellRef.current) return;
+    if (!hasExactRenderedCoverage(shellRef.current, model)) {
+      console.warn("[MorphWeb] plan fallback: coverage");
+      setAiPlan(null);
+    }
+  }, [aiPlan, model]);
+
   return (
     <>
       <div
+        ref={shellRef}
         className="mw-shell"
         hidden={!visible}
+        data-template={template}
+        data-density={density}
         data-contrast={highContrast ? "high" : undefined}
         style={{ ["--font-scale" as string]: String(fontScale) }}
       >
@@ -338,51 +429,55 @@ export function Redesign({
                   <span className="site-subtitle">{headerBlock.subtitle}</span>
                 )}
               </div>
-              <div className="toolbar" role="toolbar" aria-label="Display controls">
-                <span className="brand-tag">MorphWeb</span>
-                {aiPlan && <span className="ai-badge">AI layout</span>}
-                <button
-                  type="button"
-                  disabled={improving}
-                  onClick={handleImprovePlanClick}
-                >
-                  {improving ? "Improving..." : "Improve layout with AI"}
-                </button>
-                <span className="ai-note">Sends menu labels and headings, not page text.</span>
-                {aiPlan && (
-                  <button type="button" onClick={() => setAiPlan(null)}>
-                    Use default layout
+              <div className="toolbar-wrap">
+                <div className="toolbar" role="toolbar" aria-label="Display controls">
+                  <span className="brand-tag">MorphWeb</span>
+                  <div className="layout-group">
+                    {aiPlan && <span className="ai-badge">AI layout</span>}
+                    <button
+                      type="button"
+                      disabled={improving}
+                      onClick={handleImprovePlanClick}
+                    >
+                      {improving ? "Improving..." : "Improve layout with AI"}
+                    </button>
+                    {aiPlan && (
+                      <button type="button" onClick={() => setAiPlan(null)}>
+                        Use default layout
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Decrease text size"
+                    onClick={() => setFontScale((s) => Math.max(0.85, Number((s - 0.1).toFixed(2))))}
+                  >
+                    A-
                   </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="Decrease text size"
-                  onClick={() => setFontScale((s) => Math.max(0.85, Number((s - 0.1).toFixed(2))))}
-                >
-                  A-
-                </button>
-                <button
-                  type="button"
-                  aria-label="Increase text size"
-                  onClick={() => setFontScale((s) => Math.min(1.4, Number((s + 0.1).toFixed(2))))}
-                >
-                  A+
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={highContrast}
-                  onClick={() => setHighContrast((c) => !c)}
-                >
-                  High contrast
-                </button>
-                {onSwitchToForm && (
-                  <button type="button" onClick={onSwitchToForm}>
-                    Form view
+                  <button
+                    type="button"
+                    aria-label="Increase text size"
+                    onClick={() => setFontScale((s) => Math.min(1.4, Number((s + 0.1).toFixed(2))))}
+                  >
+                    A+
                   </button>
-                )}
-                <button type="button" onClick={() => onToggleVisible(false)}>
-                  Show original
-                </button>
+                  <button
+                    type="button"
+                    aria-pressed={highContrast}
+                    onClick={() => setHighContrast((c) => !c)}
+                  >
+                    High contrast
+                  </button>
+                  {onSwitchToForm && (
+                    <button type="button" onClick={onSwitchToForm}>
+                      Form view
+                    </button>
+                  )}
+                  <button type="button" onClick={() => onToggleVisible(false)}>
+                    Show original
+                  </button>
+                </div>
+                <div className="toolbar-note">Sends menu labels and headings, not page text.</div>
               </div>
             </div>
 
@@ -423,7 +518,17 @@ export function Redesign({
           </div>
         </header>
 
-        <main id="mw-main" tabIndex={-1} className="container">
+        <main
+          id="mw-main"
+          tabIndex={-1}
+          className={
+            template === "withSidebar" && sideSections.length > 0
+              ? "container layout-with-sidebar"
+              : template === "dashboard"
+                ? "container layout-dashboard"
+                : "container"
+          }
+        >
           {status && (
             <div className="status-banner">
               <span role="status">{status}</span>
@@ -437,7 +542,8 @@ export function Redesign({
             </div>
           )}
 
-          {bodySections.map((sec, idx) => {
+          {(() => {
+            const renderSection = (sec: LayoutSectionPlan, idx: number) => {
             const blocks = sec.blockIds
               .filter((id) => id !== consumedIntroId)
               .map((id) => blockById.get(id))
@@ -445,13 +551,14 @@ export function Redesign({
             if (!blocks.length) return null;
 
             if (sec.component === "hero") {
+              const heroLinks = primaryLinks.length > 0 ? primaryLinks : introBlock?.links ?? [];
               return (
-                <section key={idx} className="hero">
+                <section key={idx} className="hero" data-variant={sec.variant}>
                   <h1>{blocks[0].text || model.title}</h1>
                   {introBlock?.text && <p className="hero-intro">{introBlock.text}</p>}
-                  {introBlock?.links && introBlock.links.length > 0 && (
+                  {heroLinks.length > 0 && (
                     <div className="hero-actions">
-                      {introBlock.links.map((link) => (
+                      {heroLinks.map((link) => (
                         <a
                           key={link.id}
                           className="hero-btn"
@@ -534,45 +641,50 @@ export function Redesign({
             }
 
             if (sec.component === "dataTable") {
-              return blocks.map((b) => (
-                <section key={b.id} className="table-card" aria-label="Data table">
-                  <div className="table-scroll">
-                    <table>
-                      {b.headers && b.headers.length > 0 && (
-                        <thead>
-                          <tr>
-                            {b.headers.map((h, i) => (
-                              <th key={i} scope="col">
-                                {h}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
-                      )}
-                      <tbody>
-                        {(b.rows ?? []).map((row, rIdx) => (
-                          <tr key={rIdx}>
-                            {row.map((cell, cIdx) => (
-                              <td key={cIdx}>{cell}</td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              ));
+              const sectionHeading = blocks.find((b) => b.type === "heading");
+              return blocks
+                .filter((b) => b.type !== "heading")
+                .map((b) => (
+                  <section key={b.id} className="table-card" aria-label={sectionHeading?.text || "Data table"}>
+                    {sectionHeading?.text && <h2 className="section-heading">{sectionHeading.text}</h2>}
+                    <div className="table-scroll">
+                      <table>
+                        {b.headers && b.headers.length > 0 && (
+                          <thead>
+                            <tr>
+                              {b.headers.map((h, i) => (
+                                <th key={i} scope="col">
+                                  {h}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                        )}
+                        <tbody>
+                          {(b.rows ?? []).map((row, rIdx) => (
+                            <tr key={rIdx}>
+                              {row.map((cell, cIdx) => (
+                                <td key={cIdx}>{cell}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                ));
             }
 
             if (sec.component === "formCard") {
-              return blocks.map((b) => (
-                <FormBlock
-                  key={b.id}
-                  fields={b.fields ?? []}
-                  registry={registry}
-                  onStatus={setStatus}
-                />
-              ));
+              const sectionHeading = blocks.find((b) => b.type === "heading");
+              return blocks
+                .filter((b) => b.type !== "heading")
+                .map((b) => (
+                  <div key={b.id}>
+                    {sectionHeading?.text && <h2 className="section-heading">{sectionHeading.text}</h2>}
+                    <FormBlock fields={b.fields ?? []} registry={registry} onStatus={setStatus} />
+                  </div>
+                ));
             }
 
             if (sec.component === "accordion") {
@@ -617,7 +729,20 @@ export function Redesign({
                 })}
               </section>
             );
-          })}
+            };
+
+            if (template === "withSidebar" && sideSections.length > 0) {
+              return (
+                <>
+                  <div className="main-col">{mainSections.map(renderSection)}</div>
+                  <aside className="side-col" aria-label="Sidebar">
+                    {sideSections.map(renderSection)}
+                  </aside>
+                </>
+              );
+            }
+            return bodySections.map(renderSection);
+          })()}
         </main>
 
         {footerSections.length > 0 && (

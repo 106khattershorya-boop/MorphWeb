@@ -12,14 +12,21 @@ export type ComponentName =
   | "footer";
 
 export type PlanVariant = "compact" | "wide" | "cols-2" | "cols-3" | "cols-4";
+export type LayoutTemplate = "single" | "withSidebar" | "dashboard";
+export type PlanPlacement = "main" | "side";
+export type PlanDensity = "comfortable" | "compact";
 
 export interface LayoutSectionPlan {
   component: ComponentName;
   blockIds: string[];
   variant?: PlanVariant;
+  placement?: PlanPlacement;
 }
 
 export interface LayoutPlan {
+  template?: LayoutTemplate;
+  density?: PlanDensity;
+  primaryLinkIds?: string[];
   sections: LayoutSectionPlan[];
 }
 
@@ -36,13 +43,36 @@ const KNOWN_COMPONENTS = new Set<ComponentName>([
 ]);
 
 const KNOWN_VARIANTS = new Set<PlanVariant>(["compact", "wide", "cols-2", "cols-3", "cols-4"]);
+const KNOWN_TEMPLATES = new Set<LayoutTemplate>(["single", "withSidebar", "dashboard"]);
+const KNOWN_PLACEMENTS = new Set<PlanPlacement>(["main", "side"]);
+const KNOWN_DENSITIES = new Set<PlanDensity>(["comfortable", "compact"]);
+
+function collectModelLinkIds(blocks: PageBlock[]): Set<string> {
+  const ids = new Set<string>();
+  for (const b of blocks) {
+    if (b.links) {
+      for (const l of b.links) ids.add(l.id);
+    }
+    if (b.children) {
+      for (const id of collectModelLinkIds(b.children)) ids.add(id);
+    }
+  }
+  return ids;
+}
 
 const COMPONENT_BLOCK_TYPES: Partial<Record<ComponentName, Set<PageBlock["type"]>>> = {
-  cardGrid: new Set(["list", "nav", "heading"]),
+  cardGrid: new Set(["list", "nav"]),
   dataTable: new Set(["table"]),
   formCard: new Set(["form"]),
   noticeStrip: new Set(["notice"]),
 };
+
+const HEADING_LEAD_COMPONENTS = new Set<ComponentName>([
+  "cardGrid",
+  "dataTable",
+  "formCard",
+  "content",
+]);
 
 function mapBlockToComponent(block: PageBlock, seenHero: boolean): ComponentName {
   switch (block.type) {
@@ -105,24 +135,62 @@ export function buildDefaultPlan(model: PageModel): LayoutPlan {
 
 export function validatePlan(plan: unknown, model: PageModel): LayoutPlan | null {
   if (!plan || typeof plan !== "object" || Array.isArray(plan)) return null;
-  const planKeys = Object.keys(plan as Record<string, unknown>);
-  if (planKeys.some((k) => k !== "sections")) return null;
+  const planObj = plan as Record<string, unknown>;
+  const allowedPlanKeys = new Set(["template", "density", "primaryLinkIds", "sections"]);
+  if (Object.keys(planObj).some((k) => !allowedPlanKeys.has(k))) return null;
 
-  const rawSections = (plan as { sections?: unknown }).sections;
+  if (
+    planObj.template !== undefined &&
+    planObj.template !== null &&
+    (typeof planObj.template !== "string" || !KNOWN_TEMPLATES.has(planObj.template as LayoutTemplate))
+  ) {
+    return null;
+  }
+  if (
+    planObj.density !== undefined &&
+    planObj.density !== null &&
+    (typeof planObj.density !== "string" || !KNOWN_DENSITIES.has(planObj.density as PlanDensity))
+  ) {
+    return null;
+  }
+  if (
+    planObj.primaryLinkIds !== undefined &&
+    planObj.primaryLinkIds !== null &&
+    !Array.isArray(planObj.primaryLinkIds)
+  ) {
+    return null;
+  }
+
+  const template: LayoutTemplate =
+    typeof planObj.template === "string" ? (planObj.template as LayoutTemplate) : "single";
+  const density: PlanDensity =
+    typeof planObj.density === "string" ? (planObj.density as PlanDensity) : "comfortable";
+
+  const rawSections = planObj.sections;
   if (!Array.isArray(rawSections)) return null;
 
   const blockTypeById = new Map(model.blocks.map((b) => [b.id, b.type]));
+  const knownLinkIds = collectModelLinkIds(model.blocks);
   const usedIds = new Set<string>();
   const sections: LayoutSectionPlan[] = [];
 
   for (const raw of rawSections) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
     const secKeys = Object.keys(raw as Record<string, unknown>);
-    if (secKeys.some((k) => k !== "component" && k !== "blockIds" && k !== "variant")) {
+    if (
+      secKeys.some(
+        (k) => k !== "component" && k !== "blockIds" && k !== "variant" && k !== "placement",
+      )
+    ) {
       return null;
     }
 
-    const sec = raw as { component?: unknown; blockIds?: unknown; variant?: unknown };
+    const sec = raw as {
+      component?: unknown;
+      blockIds?: unknown;
+      variant?: unknown;
+      placement?: unknown;
+    };
     if (typeof sec.component !== "string" || !KNOWN_COMPONENTS.has(sec.component as ComponentName)) {
       return null;
     }
@@ -134,28 +202,109 @@ export function validatePlan(plan: unknown, model: PageModel): LayoutPlan | null
     ) {
       return null;
     }
+    if (
+      sec.placement !== undefined &&
+      sec.placement !== null &&
+      (typeof sec.placement !== "string" || !KNOWN_PLACEMENTS.has(sec.placement as PlanPlacement))
+    ) {
+      return null;
+    }
     if (!Array.isArray(sec.blockIds)) return null;
 
     const allowedTypes = COMPONENT_BLOCK_TYPES[component];
     const blockIds: string[] = [];
-    for (const id of sec.blockIds) {
+    for (let idx = 0; idx < sec.blockIds.length; idx++) {
+      const id = sec.blockIds[idx];
       if (typeof id !== "string" || !blockTypeById.has(id) || usedIds.has(id)) {
-        return null;
+        continue;
       }
-      if (allowedTypes && !allowedTypes.has(blockTypeById.get(id)!)) {
-        return null;
+      const btype = blockTypeById.get(id)!;
+      const isLeadingHeading =
+        idx === 0 && btype === "heading" && HEADING_LEAD_COMPONENTS.has(component);
+      if (!isLeadingHeading && allowedTypes && !allowedTypes.has(btype)) {
+        continue;
       }
-      usedIds.add(id);
       blockIds.push(id);
     }
+
+    const onlyHeadingInStrictSection =
+      blockIds.length > 0 &&
+      (component === "cardGrid" || component === "dataTable" || component === "formCard") &&
+      blockIds.every((id) => blockTypeById.get(id) === "heading");
+
+    if (blockIds.length === 0 || onlyHeadingInStrictSection) {
+      continue;
+    }
+
+    for (const id of blockIds) {
+      usedIds.add(id);
+    }
+
     const out: LayoutSectionPlan = { component, blockIds };
     if (typeof sec.variant === "string") {
       out.variant = sec.variant as PlanVariant;
     }
+    if (sec.placement === "side" && template === "withSidebar") {
+      out.placement = "side";
+    } else if (typeof sec.placement === "string") {
+      out.placement = "main";
+    }
     sections.push(out);
   }
 
-  return { sections };
+  if (sections.length === 0) return null;
+
+  const missingBlocks = model.blocks.filter((b) => !usedIds.has(b.id));
+  if (missingBlocks.length > 0) {
+    const fallback = buildDefaultPlan({ ...model, blocks: missingBlocks });
+    sections.push(...fallback.sections);
+  }
+
+  // Enforce original relative order for text blocks (placement is preserved per slot)
+  const textOrder = new Map<string, number>();
+  model.blocks.forEach((b, idx) => {
+    if (b.type === "text") textOrder.set(b.id, idx);
+  });
+  const textSlots: Array<{ secIdx: number; idIdx: number; id: string }> = [];
+  sections.forEach((sec, secIdx) => {
+    sec.blockIds.forEach((id, idIdx) => {
+      if (textOrder.has(id)) textSlots.push({ secIdx, idIdx, id });
+    });
+  });
+  if (textSlots.length > 1) {
+    const sortedIds = [...textSlots]
+      .map((s) => s.id)
+      .sort((a, b) => textOrder.get(a)! - textOrder.get(b)!);
+    textSlots.forEach((slot, i) => {
+      sections[slot.secIdx].blockIds[slot.idIdx] = sortedIds[i];
+    });
+  }
+
+  const result: LayoutPlan = { template, density, sections };
+  if (Array.isArray(planObj.primaryLinkIds)) {
+    const seenLinks = new Set<string>();
+    const keptLinks: string[] = [];
+    for (const lid of planObj.primaryLinkIds) {
+      if (typeof lid === "string" && knownLinkIds.has(lid) && !seenLinks.has(lid) && keptLinks.length < 3) {
+        seenLinks.add(lid);
+        keptLinks.push(lid);
+      }
+    }
+    result.primaryLinkIds = keptLinks;
+  }
+
+  return result;
+}
+
+/** Verifies every block rendered by the default plan is also covered by the given plan. */
+export function checkPlanCoverage(
+  plan: LayoutPlan,
+  model: PageModel,
+): { ok: boolean; missingIds: string[] } {
+  const defaultIds = buildDefaultPlan(model).sections.flatMap((s) => s.blockIds);
+  const planIds = new Set(plan.sections.flatMap((s) => s.blockIds));
+  const missingIds = defaultIds.filter((id) => !planIds.has(id));
+  return { ok: missingIds.length === 0, missingIds };
 }
 
 /** Returns true when the page has non-form structural blocks worth a full-page redesign. */

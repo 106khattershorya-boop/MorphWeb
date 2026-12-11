@@ -2,6 +2,10 @@
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import applyHtml from "../../demo/govt-portal/apply.html?raw";
+import indexHtml from "../../demo/govt-portal/index.html?raw";
+import noticesHtml from "../../demo/govt-portal/notices.html?raw";
+import servicesHtml from "../../demo/govt-portal/services.html?raw";
 import { buildPageModel, type PageModel } from "../src/content/pageModel";
 import type { PlanResult } from "../src/overlay/layout";
 import { buildDefaultPlan } from "../src/redesign/plan";
@@ -204,7 +208,7 @@ describe("Redesign", () => {
 
     expect(onImprovePlan).not.toHaveBeenCalled();
     expect(host.querySelector(".ai-badge")).toBeNull();
-    expect(host.querySelector(".ai-note")?.textContent).toBe(
+    expect(host.querySelector(".toolbar-note")?.textContent).toBe(
       "Sends menu labels and headings, not page text.",
     );
 
@@ -232,5 +236,234 @@ describe("Redesign", () => {
     });
     expect(host.querySelector(".ai-badge")).toBeNull();
     expect(host.querySelector('[role="status"]')?.textContent).toBe("AI plan request timed out.");
+  });
+
+  it("renders withSidebar template, compact density, primaryLinkIds mapped to original links, and keeps blk-4 on portal home", async () => {
+    const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+    document.body.innerHTML = doc.body.innerHTML;
+    document.title = doc.title;
+
+    const { model, registry } = buildPageModel(document);
+    const defaultPlan = buildDefaultPlan(model);
+    const navLinkIds = model.blocks.find((b) => b.type === "nav")!.links!.map((l) => l.id);
+
+    const onImprovePlan = vi.fn(async (): Promise<PlanResult> => ({
+      ok: true,
+      plan: {
+        template: "withSidebar",
+        density: "compact",
+        primaryLinkIds: [navLinkIds[1], navLinkIds[3]],
+        sections: [
+          { component: "topbar", blockIds: ["blk-0", "blk-1"], placement: "main" },
+          { component: "noticeStrip", blockIds: ["blk-2"], placement: "main" },
+          { component: "hero", blockIds: ["blk-3"], placement: "main" },
+          // Deliberately omit blk-4 to verify coverage invariant restores it
+          { component: "content", blockIds: ["blk-5"], placement: "side" },
+          { component: "cardGrid", blockIds: ["blk-6", "blk-7"], variant: "cols-2", placement: "side" },
+          { component: "footer", blockIds: ["blk-8"], placement: "main" },
+        ],
+      },
+    }));
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    function Wrapper() {
+      const [visible, setVisible] = useState(true);
+      return (
+        <Redesign
+          model={model}
+          plan={defaultPlan}
+          registry={registry}
+          visible={visible}
+          onToggleVisible={setVisible}
+          onImprovePlan={onImprovePlan}
+        />
+      );
+    }
+    act(() => root.render(<Wrapper />));
+    cleanup = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+
+    const improveBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "Improve layout with AI",
+    )!;
+    await act(async () => {
+      improveBtn.click();
+    });
+
+    const shell = host.querySelector(".mw-shell") as HTMLElement;
+    expect(shell.getAttribute("data-template")).toBe("withSidebar");
+    expect(shell.getAttribute("data-density")).toBe("compact");
+    expect(host.querySelector("main.layout-with-sidebar")).not.toBeNull();
+    expect(host.querySelector("aside.side-col")).not.toBeNull();
+    expect(host.textContent).toContain("Residents can browse municipal services");
+
+    const servicesOrig = document.querySelector('a[href="services.html"]') as HTMLAnchorElement;
+    const servicesSpy = vi.fn((e: Event) => e.preventDefault());
+    servicesOrig.addEventListener("click", servicesSpy);
+
+    const heroBtns = Array.from(host.querySelectorAll(".hero-btn")) as HTMLAnchorElement[];
+    expect(heroBtns.map((b) => b.textContent)).toEqual(["Services", "Apply Online"]);
+    act(() => {
+      heroBtns[0].click();
+    });
+    expect(servicesSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders dashboard template class when AI returns dashboard", async () => {
+    const onImprovePlan = vi.fn(async (): Promise<PlanResult> => ({
+      ok: true,
+      plan: {
+        template: "dashboard",
+        sections: [
+          { component: "hero", blockIds: ["blk-0"] },
+          { component: "cardGrid", blockIds: ["blk-1"], variant: "cols-3" },
+        ],
+      },
+    }));
+    const { host } = mountRedesign(
+      `<h1>Dashboard</h1><ul><li><a href="/a">Service A</a></li></ul>`,
+      onImprovePlan,
+    );
+    const improveBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "Improve layout with AI",
+    )!;
+    await act(async () => {
+      improveBtn.click();
+    });
+    expect(host.querySelector("main.layout-dashboard")).not.toBeNull();
+    expect(host.querySelector(".card-grid")?.getAttribute("data-variant")).toBe("cols-3");
+  });
+
+  it("keeps blk-4 as hero intro and blk-5 in sidebar even when AI places blk-5 right after hero", async () => {
+    const doc = new DOMParser().parseFromString(indexHtml, "text/html");
+    document.body.innerHTML = doc.body.innerHTML;
+    document.title = doc.title;
+
+    const { model, registry } = buildPageModel(document);
+    const defaultPlan = buildDefaultPlan(model);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    // Plan puts blk-5 immediately after hero (and even swaps blk-4 to side/omits it)
+    const onImprovePlan = vi.fn(async (): Promise<PlanResult> => ({
+      ok: true,
+      plan: {
+        template: "withSidebar",
+        sections: [
+          { component: "topbar", blockIds: ["blk-0", "blk-1"], placement: "main" },
+          { component: "noticeStrip", blockIds: ["blk-2"], placement: "main" },
+          { component: "hero", blockIds: ["blk-3"], placement: "main" },
+          { component: "content", blockIds: ["blk-5"], placement: "side" },
+          { component: "cardGrid", blockIds: ["blk-6", "blk-7"], placement: "side" },
+          { component: "footer", blockIds: ["blk-8"], placement: "main" },
+        ],
+      },
+    }));
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    function Wrapper() {
+      const [visible, setVisible] = useState(true);
+      return (
+        <Redesign
+          model={model}
+          plan={defaultPlan}
+          registry={registry}
+          visible={visible}
+          onToggleVisible={setVisible}
+          onImprovePlan={onImprovePlan}
+        />
+      );
+    }
+    act(() => root.render(<Wrapper />));
+    cleanup = () => {
+      act(() => root.unmount());
+      host.remove();
+      logSpy.mockRestore();
+    };
+
+    const improveBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "Improve layout with AI",
+    )!;
+    await act(async () => {
+      improveBtn.click();
+    });
+
+    expect(host.querySelector(".hero-intro")?.textContent).toContain(
+      "Residents can browse municipal services",
+    );
+    expect(host.textContent).toContain("For assistance, write to");
+    expect(logSpy).toHaveBeenCalledWith(
+      "[MorphWeb] applied plan:",
+      expect.objectContaining({ template: "withSidebar" }),
+    );
+  });
+
+  it("renders all text blocks, headings, notices, list items, and nav links across all 4 govt-portal pages and multiple plans", async () => {
+    for (const html of [indexHtml, servicesHtml, noticesHtml, applyHtml]) {
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      document.body.innerHTML = doc.body.innerHTML;
+      document.title = doc.title;
+
+      const { model, registry } = buildPageModel(document);
+      const defaultPlan = buildDefaultPlan(model);
+      const madeUpPlans: PlanResult[] = [
+        { ok: true, plan: { ...defaultPlan, template: "dashboard", density: "compact" } },
+        {
+          ok: true,
+          plan: {
+            template: "withSidebar",
+            sections: defaultPlan.sections.map((s) =>
+              s.component === "cardGrid" ? { ...s, placement: "side", variant: "cols-2" } : s,
+            ),
+          },
+        },
+      ];
+
+      for (const nextPlan of madeUpPlans) {
+        const host = document.createElement("div");
+        document.body.append(host);
+        const root = createRoot(host);
+        function Wrapper() {
+          const [visible, setVisible] = useState(true);
+          return (
+            <Redesign
+              model={model}
+              plan={defaultPlan}
+              registry={registry}
+              visible={visible}
+              onToggleVisible={setVisible}
+              onImprovePlan={async () => nextPlan}
+            />
+          );
+        }
+        act(() => root.render(<Wrapper />));
+        const improveBtn = Array.from(host.querySelectorAll("button")).find(
+          (b) => b.textContent === "Improve layout with AI",
+        )!;
+        await act(async () => {
+          improveBtn.click();
+        });
+
+        for (const b of model.blocks) {
+          if (b.text && (b.type === "text" || b.type === "notice" || b.type === "heading")) {
+            expect(host.textContent).toContain(b.text);
+          }
+          for (const item of b.items ?? []) {
+            expect(host.textContent).toContain(item);
+          }
+          for (const link of b.links ?? []) {
+            expect(host.textContent).toContain(link.label);
+          }
+        }
+
+        act(() => root.unmount());
+        host.remove();
+      }
+    }
   });
 });

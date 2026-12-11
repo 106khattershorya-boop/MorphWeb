@@ -1,4 +1,6 @@
+import logging
 from fastapi.testclient import TestClient
+from google.genai.errors import ClientError
 
 from main import LayoutField, LayoutResponse, LayoutSection, create_app, sanitize_label
 
@@ -156,3 +158,32 @@ def test_layout_rejects_missing_duplicate_or_unknown_ids():
         )
     )
     assert unknown_client.post("/layout", json=payload).status_code == 502
+
+
+def test_layout_502_logs_client_error(caplog):
+    caplog.set_level(logging.WARNING, logger="morphweb")
+
+    def raise_err(_):
+        raise ClientError(
+            429,
+            {
+                "error": {
+                    "code": 429,
+                    "status": "RESOURCE_EXHAUSTED",
+                    "message": "Rate limit exceeded",
+                }
+            },
+        )
+
+    client = TestClient(create_app(generator=raise_err))
+    res = client.post(
+        "/layout",
+        json={"fields": [{"id": "mw-0", "tag": "input", "type": "text", "label": "Full Name", "required": True}]},
+    )
+    assert res.status_code == 502
+    line = caplog.records[-1].getMessage()
+    assert "layout_502" in line
+    assert "code=429" in line
+    assert "status=RESOURCE_EXHAUSTED" in line
+    assert "msg=Rate limit exceeded" in line
+    assert "Full Name" not in line
